@@ -610,6 +610,25 @@ io.on('connection', (socket) => {
     const liveRoom = getOrCreateLiveRoom(code);
     const db = readDb();
 
+    // Auto-archive any previous active activity with responses so data is never lost
+    if (liveRoom.activity) {
+      const prevSnapshot = computeRoomSnapshotForTeacher(liveRoom);
+      const hasResponses = prevSnapshot.students.some((s) => s.answeredCount > 0);
+      if (hasResponses) {
+        db.reports.unshift({
+          id: uuidv4(),
+          activityType: liveRoom.activity.type,
+          title: `${liveRoom.activity.title} (Auto-Saved)`,
+          roomCode: code,
+          createdAt: liveRoom.activity.startedAt,
+          finishedAt: new Date().toISOString(),
+          questions: liveRoom.activity.questions,
+          students: prevSnapshot.students,
+        });
+        writeDb(db);
+      }
+    }
+
     let questions = [];
     let title = activityConfig.title || 'Activity';
 
