@@ -109,14 +109,17 @@ export default function StudentView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Anti-cheat: detect tab switch or window blur during active exam
+  // Anti-cheat: count only when leaving the exam tab/window (never when returning)
   useEffect(() => {
     if (!joined || !activity || studentState?.finished) return;
+    let isAway = false;
     let lastReport = 0;
 
-    const reportViolation = (detail) => {
+    const reportLeave = (detail) => {
+      if (isAway) return;
       const now = Date.now();
-      if (now - lastReport < 1500) return;
+      if (now - lastReport < 800) return;
+      isAway = true;
       lastReport = now;
       setCheatCount((c) => c + 1);
       socket.emit('student:cheat-event', {
@@ -129,18 +132,25 @@ export default function StudentView() {
 
     const onVisibility = () => {
       if (document.hidden) {
-        reportViolation('สลับแท็บหรือพับหน้าต่างเบราว์เซอร์');
+        reportLeave('สลับแท็บหรือพับหน้าต่างเบราว์เซอร์');
+      } else {
+        isAway = false;
       }
     };
     const onBlur = () => {
-      reportViolation('ออกจากหน้าต่างข้อสอบ');
+      reportLeave('ออกจากหน้าต่างข้อสอบ');
+    };
+    const onFocus = () => {
+      isAway = false;
     };
 
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
     };
   }, [joined, activity, studentState?.finished, roomCode, studentId]);
 
