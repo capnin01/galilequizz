@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   CheckCircle2,
@@ -9,6 +9,9 @@ import {
   Trophy,
   Send,
   Vote,
+  Clock,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import SocrativeLogo from '../components/SocrativeLogo';
 import { socket } from '../lib/socket';
@@ -23,6 +26,12 @@ function getOrCreateStudentId() {
   return id;
 }
 
+function formatTime(sec) {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 export default function StudentView() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -35,6 +44,7 @@ export default function StudentView() {
   );
   const [joined, setJoined] = useState(false);
   const [error, setError] = useState('');
+  const [wsConnected, setWsConnected] = useState(socket.connected);
 
   const [studentState, setStudentState] = useState(null);
   const [activity, setActivity] = useState(null);
@@ -44,21 +54,46 @@ export default function StudentView() {
   const [cheatCount, setCheatCount] = useState(0);
   const [showCheatBanner, setShowCheatBanner] = useState(false);
   const [draftChoices, setDraftChoices] = useState({});
+  const [remainingSec, setRemainingSec] = useState(null);
 
   const studentId = getOrCreateStudentId();
+  const autoFinishedRef = useRef(false);
+
+  useEffect(() => {
+    const onConn = () => setWsConnected(true);
+    const onDisc = () => setWsConnected(false);
+    socket.on('connect', onConn);
+    socket.on('disconnect', onDisc);
+    return () => {
+      socket.off('connect', onConn);
+      socket.off('disconnect', onDisc);
+    };
+  }, []);
 
   useEffect(() => {
     const handleUpdate = (payload) => {
       setStudentState(payload.student);
-      setActivity(payload.activity);
-      if (!payload.activity) {
-        setCurrentIdx(0);
-        setShortInput('');
-        setVotedIndex(null);
-        setCheatCount(0);
-        setShowCheatBanner(false);
-        setDraftChoices({});
-      }
+      setActivity((prev) => {
+        const nextAct = payload.activity;
+        if (!nextAct) {
+          setCurrentIdx(0);
+          setShortInput('');
+          setVotedIndex(null);
+          setCheatCount(0);
+          setShowCheatBanner(false);
+          setDraftChoices({});
+          autoFinishedRef.current = false;
+        } else if (prev?.id !== nextAct.id) {
+          const savedIdx = Number(sessionStorage.getItem(`soc_idx_${nextAct.id}`));
+          if (!Number.isNaN(savedIdx) && savedIdx >= 0 && savedIdx < (nextAct.questions?.length || 1)) {
+            setCurrentIdx(savedIdx);
+          } else {
+            setCurrentIdx(0);
+          }
+          autoFinishedRef.current = false;
+        }
+        return nextAct;
+      });
     };
 
     const handleError = ({ message }) => {
@@ -67,7 +102,8 @@ export default function StudentView() {
     };
 
     const handleKicked = () => {
-      alert('You were removed from the room by the teacher.');
+      sessionStorage.removeItem('soc_student_name');
+      setError('คุณถูกนำออกจากห้องสอบโดยผู้สอน');
       setJoined(false);
       setActivity(null);
     };
@@ -82,6 +118,13 @@ export default function StudentView() {
       socket.off('student:kicked', handleKicked);
     };
   }, []);
+
+  // Persist currentIdx per activity so refreshing mid-exam keeps the student's place
+  useEffect(() => {
+    if (activity?.id) {
+      sessionStorage.setItem(`soc_idx_${activity.id}`, String(currentIdx));
+    }
+  }, [activity?.id, currentIdx]);
 
   // Re-join room automatically if socket reconnects
   useEffect(() => {
@@ -166,13 +209,48 @@ export default function StudentView() {
     return () => clearTimeout(timer);
   }, [showCheatBanner, cheatCount]);
 
+  // Synchronized Exam Countdown Timer + auto-finish when time hits 0
+  useEffect(() => {
+    if (!activity?.endsAt || studentState?.finished) {
+      setRemainingSec(null);
+      return;
+    }
+    const tick = () => {
+      const diff = Math.max(0, Math.floor((new Date(activity.endsAt).getTime() - Date.now()) / 1000));
+      setRemainingSec(diff);
+      if (diff === 0 && !autoFinishedRef.current) {
+        autoFinishedRef.current = true;
+        // Submit any unsent drafts before auto-finishing
+        Object.entries(draftChoices).forEach(([qId, d]) => {
+          if (d) {
+            socket.emit('student:submit-answer', {
+              roomCode: roomCode.trim().toUpperCase(),
+              studentId,
+              questionId: qId,
+              answerValue: d.value,
+              answerLabel: d.label,
+              answerText: d.text,
+            });
+          }
+        });
+        socket.emit('student:finish-quiz', {
+          roomCode: roomCode.trim().toUpperCase(),
+          studentId,
+        });
+      }
+    };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [activity?.endsAt, studentState?.finished, draftChoices, roomCode, studentId]);
+
   const handleJoinSubmit = async (e) => {
     e.preventDefault();
     setError('');
     const code = roomCode.trim().toUpperCase();
     const name = studentName.trim();
     if (!code || !name) {
-      setError('Please enter both Room Name and Your Name.');
+      setError('กรุณากรอกทั้งชื่อห้องและชื่อของคุณ');
       return;
     }
     try {
@@ -199,7 +277,7 @@ export default function StudentView() {
 
   const submitAnswer = (questionId, value, label, text) => {
     socket.emit('student:submit-answer', {
-      roomCode,
+      roomCode: roomCode.trim().toUpperCase(),
       studentId,
       questionId,
       answerValue: value,
@@ -209,14 +287,17 @@ export default function StudentView() {
   };
 
   const handleFinishQuiz = () => {
-    socket.emit('student:finish-quiz', { roomCode, studentId });
+    socket.emit('student:finish-quiz', {
+      roomCode: roomCode.trim().toUpperCase(),
+      studentId,
+    });
   };
 
   // ==================== JOIN FORM ====================
   if (!joined) {
     return (
       <div className="min-h-screen space-bg flex flex-col text-slate-100">
-        <header className="bg-[#0D132E]/90 backdrop-blur-md border-b border-indigo-500/25 text-white px-6 py-4 flex items-center justify-between">
+        <header className="bg-[#0A0F24]/90 backdrop-blur-xl border-b border-indigo-500/25 text-white px-6 py-4 flex items-center justify-between">
           <SocrativeLogo light />
           <button
             onClick={() => navigate('/')}
@@ -229,17 +310,17 @@ export default function StudentView() {
         <main className="flex-1 flex items-center justify-center p-6">
           <form
             onSubmit={handleJoinSubmit}
-            className="bg-[#131B3A]/95 backdrop-blur-md rounded-2xl border border-indigo-500/30 shadow-xl max-w-md w-full p-8 space-y-5"
+            className="glass-card rounded-2xl max-w-md w-full p-8 space-y-5 animate-fade-up"
           >
             <div className="text-center">
-              <h1 className="text-2xl font-extrabold text-white">Join GalileQuizz</h1>
+              <h1 className="text-2xl font-extrabold text-white font-display">Join GalileQuizz</h1>
               <p className="text-sm text-slate-400 mt-1">
-                Enter your Room Name and your full name
+                กรอกรหัสห้องและชื่อ-นามสกุลเพื่อเข้าสู่ห้องสอบ
               </p>
             </div>
 
             {error && (
-              <div className="p-3 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-200 text-sm">
+              <div className="p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-sm">
                 {error}
               </div>
             )}
@@ -253,7 +334,7 @@ export default function StudentView() {
                 value={roomCode}
                 onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
                 placeholder="SOCRATIVE1"
-                className="w-full px-4 py-2.5 rounded-xl bg-[#0B1026] border border-indigo-500/30 text-white font-mono font-bold uppercase text-center tracking-widest focus:outline-none focus:ring-2 focus:ring-cyan-400"
+                className="w-full px-4 py-2.5 rounded-xl cosmic-input font-mono font-bold uppercase text-center tracking-widest"
                 required
               />
             </div>
@@ -266,8 +347,8 @@ export default function StudentView() {
                 type="text"
                 value={studentName}
                 onChange={(e) => setStudentName(e.target.value)}
-                placeholder="e.g. ด.ช. กาลิเลโอ"
-                className="w-full px-4 py-2.5 rounded-xl bg-[#0B1026] border border-indigo-500/30 text-white text-sm font-medium focus:outline-none focus:ring-2 focus:ring-cyan-400"
+                placeholder="เช่น ด.ช. กาลิเลโอ ม.5/1"
+                className="w-full px-4 py-2.5 rounded-xl cosmic-input text-sm font-medium"
                 autoFocus
                 required
               />
@@ -275,7 +356,7 @@ export default function StudentView() {
 
             <button
               type="submit"
-              className="w-full py-3 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-base transition cursor-pointer"
+              className="w-full py-3 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-base transition cursor-pointer shadow-lg shadow-cyan-500/20"
             >
               Done
             </button>
@@ -291,23 +372,40 @@ export default function StudentView() {
   const activeIdx = isTeacherPaced ? activity?.currentTeacherQuestionIndex || 0 : currentIdx;
   const currentQ = questions[activeIdx];
   const myAnswers = studentState?.answers || {};
-
-  // Space Race team info
   const myTeam = activity?.spaceRace?.teams?.find((t) => t.id === studentState?.teamId);
 
+  const progressPct =
+    questions.length > 0 ? Math.round(((activeIdx + 1) / questions.length) * 100) : 0;
+
   return (
-    <div className="min-h-screen space-bg flex flex-col">
+    <div className="min-h-screen space-bg flex flex-col text-slate-100">
       {/* Student Top Header */}
-      <header className="bg-[#0D132E]/95 backdrop-blur-md border-b border-indigo-500/25 text-white px-4 sm:px-6 py-3.5 flex items-center justify-between shadow-md">
+      <header className="bg-[#0A0F24]/90 backdrop-blur-xl border-b border-indigo-500/25 text-white px-4 sm:px-6 py-3.5 flex items-center justify-between shadow-lg sticky top-0 z-20">
         <div className="flex items-center gap-3">
           <SocrativeLogo light showText={false} />
           <div>
-            <p className="text-xs text-cyan-300 font-mono font-bold uppercase">{roomCode}</p>
-            <p className="text-sm font-bold leading-tight">{studentState?.name || studentName}</p>
+            <p className="text-[11px] text-cyan-300 font-mono font-bold uppercase tracking-wider">
+              {roomCode}
+            </p>
+            <p className="text-sm font-bold leading-tight text-white">
+              {studentState?.name || studentName}
+            </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
+          {remainingSec !== null && !studentState?.finished && (
+            <span
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-mono font-bold border ${
+                remainingSec <= 60
+                  ? 'bg-rose-500/20 border-rose-400/40 text-rose-200 animate-pulse'
+                  : 'bg-cyan-500/15 border-cyan-400/30 text-cyan-200'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5" /> {formatTime(remainingSec)}
+            </span>
+          )}
+
           {myTeam && (
             <span
               className="px-3 py-1 rounded-full text-xs font-bold text-white shadow-xs"
@@ -316,9 +414,23 @@ export default function StudentView() {
               Team {myTeam.name}
             </span>
           )}
+
+          <span
+            className={`w-2.5 h-2.5 rounded-full ${
+              wsConnected ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'
+            }`}
+            title={wsConnected ? 'Connected' : 'Reconnecting...'}
+          >
+            {wsConnected ? (
+              <Wifi className="w-0 h-0 opacity-0" />
+            ) : (
+              <WifiOff className="w-0 h-0 opacity-0" />
+            )}
+          </span>
+
           <button
             onClick={handleLeave}
-            className="p-2 rounded-lg hover:bg-white/15 text-white/90 cursor-pointer"
+            className="p-2 rounded-xl hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer"
             title="Leave Room"
           >
             <LogOut className="w-4 h-4" />
@@ -327,22 +439,22 @@ export default function StudentView() {
       </header>
 
       {/* Main Student Body */}
-      <main className="flex-1 flex items-center justify-center p-4 sm:p-6 text-[#2B3A42]">
+      <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
         {/* WAITING SCREEN */}
         {!activity && (
-          <div className="text-center max-w-md mx-auto py-12">
+          <div className="text-center max-w-md mx-auto py-12 animate-fade-up">
             <div className="relative w-24 h-24 mx-auto mb-8 flex items-center justify-center">
               <div className="absolute inset-0 rounded-full bg-cyan-400/25 animate-pulse-ring" />
               <div className="w-16 h-16 rounded-full bg-gradient-to-br from-indigo-500 to-cyan-400 text-white flex items-center justify-center shadow-lg shadow-cyan-500/30">
                 <SocrativeLogo light showText={false} />
               </div>
             </div>
-            <h2 className="text-2xl font-extrabold text-white mb-2">
+            <h2 className="text-2xl font-extrabold text-white font-display mb-2">
               Waiting for the next mission...
             </h2>
-            <p className="text-sm text-slate-300">
-              You&apos;re in room <span className="font-mono font-bold text-cyan-300">{roomCode}</span>.
-              Your screen will update automatically when your teacher launches an activity.
+            <p className="text-sm text-slate-400">
+              คุณอยู่ในห้อง <span className="font-mono font-bold text-cyan-300">{roomCode}</span>{' '}
+              หน้าจอจะอัปเดตอัตโนมัติทันทีที่ผู้สอนเริ่มกิจกรรม
             </p>
           </div>
         )}
@@ -351,21 +463,25 @@ export default function StudentView() {
         {activity?.type === 'SPACE_RACE' &&
           !activity.spaceRace?.autoAssign &&
           !studentState?.teamId && (
-            <div className="bg-white rounded-xl border border-slate-200 shadow-sm max-w-lg w-full p-8 text-center">
-              <h2 className="text-2xl font-extrabold text-[#2B3A42] mb-2">Choose Your Team</h2>
-              <p className="text-sm text-slate-500 mb-6">Select a team color to join the Space Race!</p>
+            <div className="glass-card rounded-2xl max-w-lg w-full p-8 text-center animate-fade-up">
+              <h2 className="text-2xl font-extrabold text-white font-display mb-2">
+                Choose Your Team
+              </h2>
+              <p className="text-sm text-slate-400 mb-6">
+                เลือกสีทีมของคุณเพื่อเข้าร่วมการแข่งขัน Space Race!
+              </p>
               <div className="grid grid-cols-2 gap-3">
                 {activity.spaceRace.teams.map((t) => (
                   <button
                     key={t.id}
                     onClick={() =>
                       socket.emit('student:select-team', {
-                        roomCode,
+                        roomCode: roomCode.trim().toUpperCase(),
                         studentId,
                         teamId: t.id,
                       })
                     }
-                    className="py-3.5 px-4 rounded-xl text-white font-bold text-sm shadow-xs hover:opacity-90 transition cursor-pointer"
+                    className="py-3.5 px-4 rounded-xl text-white font-bold text-sm shadow-md hover:opacity-90 transition cursor-pointer"
                     style={{ backgroundColor: t.color }}
                   >
                     {t.name}
@@ -377,11 +493,11 @@ export default function StudentView() {
 
         {/* SHORT ANSWER VOTE SCREEN */}
         {activity?.type === 'QUICK_SA' && activity.shortAnswerVote?.active && (
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm max-w-xl w-full p-6 sm:p-8 space-y-5">
-            <div className="flex items-center gap-2 text-[#F26522] font-bold text-xs uppercase tracking-wider">
+          <div className="glass-card rounded-2xl max-w-xl w-full p-6 sm:p-8 space-y-5 animate-fade-up">
+            <div className="flex items-center gap-2 text-amber-300 font-bold text-xs uppercase tracking-wider">
               <Vote className="w-4 h-4" /> Class Vote
             </div>
-            <h2 className="text-xl font-bold text-[#2B3A42]">Vote for the best response:</h2>
+            <h2 className="text-xl font-bold text-white">โหวตคำตอบที่ดีที่สุด:</h2>
             <div className="space-y-2.5">
               {activity.shortAnswerVote.options.map((opt, idx) => (
                 <button
@@ -389,15 +505,15 @@ export default function StudentView() {
                   onClick={() => {
                     setVotedIndex(idx);
                     socket.emit('student:submit-vote', {
-                      roomCode,
+                      roomCode: roomCode.trim().toUpperCase(),
                       studentId,
                       optionIndex: idx,
                     });
                   }}
                   className={`w-full p-4 rounded-xl border text-left font-medium text-sm transition cursor-pointer ${
                     votedIndex === idx
-                      ? 'border-[#007A87] bg-[#E6F4F5] text-[#007A87] font-bold'
-                      : 'border-slate-200 hover:bg-slate-50 text-[#2B3A42]'
+                      ? 'border-cyan-400 bg-cyan-500/20 text-cyan-100 font-bold'
+                      : 'border-indigo-500/25 bg-slate-900/50 hover:border-cyan-400/50 text-slate-200'
                   }`}
                 >
                   {opt}
@@ -409,22 +525,22 @@ export default function StudentView() {
 
         {/* FINISHED SUMMARY SCREEN */}
         {activity && studentState?.finished && (
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm max-w-md w-full p-8 text-center">
-            <div className="w-16 h-16 rounded-2xl bg-emerald-50 text-[#2ECC71] flex items-center justify-center mx-auto mb-4">
+          <div className="glass-card rounded-2xl max-w-md w-full p-8 text-center animate-fade-up">
+            <div className="w-16 h-16 rounded-2xl bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 flex items-center justify-center mx-auto mb-4">
               <Trophy className="w-8 h-8" />
             </div>
-            <h2 className="text-2xl font-extrabold text-[#2B3A42] mb-2">
-              You&apos;ve completed the current activity!
+            <h2 className="text-2xl font-extrabold text-white font-display mb-2">
+              Mission Complete!
             </h2>
-            <p className="text-sm text-slate-500 mb-6">
-              Waiting for the next activity to begin...
+            <p className="text-sm text-slate-400 mb-6">
+              ส่งคำตอบครบเรียบร้อยแล้ว กรุณารอผู้สอนเริ่มกิจกรรมถัดไป
             </p>
             {activity.settings?.showFinalScore !== false && (
-              <div className="bg-slate-50 rounded-xl p-4 border border-slate-200">
+              <div className="bg-slate-950/70 rounded-2xl p-5 border border-indigo-500/25">
                 <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
                   Your Score
                 </p>
-                <p className="text-3xl font-extrabold text-[#007A87] mt-1">
+                <p className="text-4xl font-extrabold text-cyan-300 font-display mt-1">
                   {Object.values(myAnswers).filter((a) => a.isCorrect === true).length} /{' '}
                   {questions.length}
                 </p>
@@ -443,87 +559,96 @@ export default function StudentView() {
               onCopy={(e) => e.preventDefault()}
               onCut={(e) => e.preventDefault()}
               onContextMenu={(e) => e.preventDefault()}
-              className="bg-white rounded-xl border border-slate-200 shadow-sm max-w-2xl w-full overflow-hidden select-none"
+              className="glass-card rounded-2xl max-w-2xl w-full overflow-hidden select-none animate-fade-up"
             >
-              {/* Progress / Question Header */}
-              <div className="bg-slate-50 border-b border-slate-200 px-6 py-3.5 flex items-center justify-between gap-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-[#007A87]">
+              {/* Sleek Animated Progress Bar (no question numbers) */}
+              <div className="h-1.5 bg-slate-900 w-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-indigo-500 via-cyan-400 to-amber-400 transition-all duration-500"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+
+              {/* Question Header */}
+              <div className="bg-slate-950/50 border-b border-indigo-500/20 px-6 py-3.5 flex items-center justify-between gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-cyan-300">
                   {activity.title}
                 </span>
               </div>
 
+              {/* Auto-hiding Anti-Cheat Toast Banner (4s) */}
               {showCheatBanner && (
-                <div className="bg-rose-50 border-b border-rose-200 px-6 py-2.5 text-rose-700 text-xs font-bold">
+                <div className="bg-rose-950/90 border-b border-rose-500/40 px-6 py-2.5 text-rose-200 text-xs font-bold animate-fade-up">
                   ⚠️ ตรวจพบการสลับหน้าต่าง/ออกจากหน้าจอสอบ ({cheatCount} ครั้ง) — ระบบได้แจ้งเตือนไปยังผู้สอนแล้ว กรุณาอยู่ในหน้าจอสอบตลอดเวลา
                 </div>
               )}
 
               <div className="p-6 sm:p-8 space-y-6">
-                <h2 className="text-lg sm:text-xl font-bold text-[#2B3A42] leading-snug">
+                <h2 className="text-lg sm:text-xl font-bold text-white leading-relaxed">
                   {currentQ.question}
                 </h2>
 
                 {/* MC / TF Choices */}
                 {(currentQ.type === 'MC' || currentQ.type === 'TF') && (
-                  <div className="space-y-4">
-                    <div className="space-y-3">
-                      {(currentQ.choices || []).map((choice, cIdx) => {
-                        const draft = draftChoices[currentQ.id];
-                        const activeValue = draft ? draft.value : myAnswers[currentQ.id]?.value;
-                        const selected = activeValue === choice.id;
-                        const letter =
-                          currentQ.type === 'MC' ? String.fromCharCode(65 + cIdx) : choice.text;
-                        const isLocked = isInstant && Boolean(myAnswers[currentQ.id]);
+                  <div className="space-y-3">
+                    {(currentQ.choices || []).map((choice, cIdx) => {
+                      const draft = draftChoices[currentQ.id];
+                      const activeValue = draft ? draft.value : myAnswers[currentQ.id]?.value;
+                      const selected = activeValue === choice.id;
+                      const letter =
+                        currentQ.type === 'MC' ? String.fromCharCode(65 + cIdx) : choice.text;
+                      const isLocked = isInstant && Boolean(myAnswers[currentQ.id]);
 
-                        let btnStyle =
-                          'border-slate-200 hover:border-[#007A87] hover:bg-[#E6F4F5]/40';
-                        if (selected) {
-                          btnStyle = 'border-[#007A87] bg-[#E6F4F5] ring-1 ring-[#007A87]';
-                        }
-                        if (isLocked && choice.isCorrect === true) {
-                          btnStyle = 'border-[#2ECC71] bg-emerald-50 text-emerald-900';
-                        } else if (isLocked && selected && choice.isCorrect === false) {
-                          btnStyle = 'border-[#E74C3C] bg-red-50 text-red-900';
-                        }
+                      let btnStyle =
+                        'border-indigo-500/25 bg-slate-900/55 text-slate-100 hover:border-cyan-400/60 hover:bg-cyan-500/10';
+                      if (selected) {
+                        btnStyle =
+                          'border-cyan-400 bg-cyan-500/20 text-white ring-1 ring-cyan-400/60 shadow-md shadow-cyan-500/10';
+                      }
+                      if (isLocked && choice.isCorrect === true) {
+                        btnStyle =
+                          'border-emerald-400 bg-emerald-500/20 text-emerald-100';
+                      } else if (isLocked && selected && choice.isCorrect === false) {
+                        btnStyle = 'border-rose-400 bg-rose-500/20 text-rose-100';
+                      }
 
-                        return (
-                          <button
-                            key={choice.id}
-                            type="button"
-                            disabled={isLocked}
-                            onClick={() => {
-                              setDraftChoices((prev) => ({
-                                ...prev,
-                                [currentQ.id]: {
-                                  value: choice.id,
-                                  label: letter,
-                                  text: choice.text,
-                                },
-                              }));
-                              if (!isInstant) {
-                                submitAnswer(currentQ.id, choice.id, letter, choice.text);
-                              }
-                            }}
-                            className={`w-full p-4 rounded-xl border text-left flex items-center gap-3.5 transition cursor-pointer disabled:cursor-default ${btnStyle}`}
-                          >
-                            {currentQ.type === 'MC' && (
-                              <span
-                                className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm font-bold shrink-0 ${
-                                  selected
-                                    ? 'bg-[#007A87] text-white'
-                                    : 'bg-slate-100 text-slate-600'
-                                }`}
-                              >
-                                {letter}
-                              </span>
-                            )}
-                            <span className="font-semibold text-sm sm:text-base flex-1">
-                              {choice.text}
+                      return (
+                        <button
+                          key={choice.id}
+                          type="button"
+                          disabled={isLocked}
+                          onClick={() => {
+                            setDraftChoices((prev) => ({
+                              ...prev,
+                              [currentQ.id]: {
+                                value: choice.id,
+                                label: letter,
+                                text: choice.text,
+                              },
+                            }));
+                            if (!isInstant) {
+                              submitAnswer(currentQ.id, choice.id, letter, choice.text);
+                            }
+                          }}
+                          className={`w-full p-4 rounded-xl border text-left flex items-center gap-3.5 transition cursor-pointer disabled:cursor-default ${btnStyle}`}
+                        >
+                          {currentQ.type === 'MC' && (
+                            <span
+                              className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm font-bold shrink-0 transition ${
+                                selected
+                                  ? 'bg-cyan-400 text-slate-950'
+                                  : 'bg-slate-800 text-slate-300 border border-indigo-500/20'
+                              }`}
+                            >
+                              {letter}
                             </span>
-                          </button>
-                        );
-                      })}
-                    </div>
+                          )}
+                          <span className="font-medium text-sm sm:text-base flex-1 leading-snug">
+                            {choice.text}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
 
@@ -533,28 +658,35 @@ export default function StudentView() {
                     onSubmit={(e) => {
                       e.preventDefault();
                       if (!shortInput.trim()) return;
-                      submitAnswer(currentQ.id, shortInput.trim(), shortInput.trim(), shortInput.trim());
+                      submitAnswer(
+                        currentQ.id,
+                        shortInput.trim(),
+                        shortInput.trim(),
+                        shortInput.trim()
+                      );
                     }}
                     className="space-y-3"
                   >
                     <textarea
-                      rows={3}
+                      rows={4}
                       value={shortInput || myAnswers[currentQ.id]?.text || ''}
                       onChange={(e) => setShortInput(e.target.value)}
-                      placeholder="Type your answer here..."
-                      className="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#007A87]"
+                      placeholder="พิมพ์คำตอบหรือวิธีทำของคุณที่นี่..."
+                      className="w-full px-4 py-3 rounded-xl cosmic-input text-sm select-text"
                     />
-                    <button
-                      type="submit"
-                      className="px-5 py-2.5 rounded-lg bg-[#007A87] hover:bg-[#005F6B] text-white text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
-                    >
-                      <Send className="w-4 h-4" /> Submit Answer
-                    </button>
-                    {myAnswers[currentQ.id] && (
-                      <p className="text-xs font-semibold text-emerald-600">
-                        ✓ Answer submitted!
-                      </p>
-                    )}
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="submit"
+                        className="px-5 py-2.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition"
+                      >
+                        <Send className="w-4 h-4" /> บันทึกคำตอบ
+                      </button>
+                      {myAnswers[currentQ.id] && (
+                        <span className="text-xs font-semibold text-emerald-400">
+                          ✓ บันทึกแล้ว
+                        </span>
+                      )}
+                    </div>
                   </form>
                 )}
 
@@ -565,18 +697,18 @@ export default function StudentView() {
                     <div
                       className={`p-4 rounded-xl border ${
                         myAnswers[currentQ.id].isCorrect
-                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                          : 'bg-red-50 border-red-200 text-red-900'
+                          ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-100'
+                          : 'bg-rose-500/15 border-rose-400/40 text-rose-100'
                       }`}
                     >
                       <div className="flex items-center gap-2 font-bold text-sm mb-1">
                         {myAnswers[currentQ.id].isCorrect ? (
                           <>
-                            <CheckCircle2 className="w-5 h-5 text-[#2ECC71]" /> Correct!
+                            <CheckCircle2 className="w-5 h-5 text-emerald-400" /> Correct!
                           </>
                         ) : (
                           <>
-                            <XCircle className="w-5 h-5 text-[#E74C3C]" /> Incorrect
+                            <XCircle className="w-5 h-5 text-rose-400" /> Incorrect
                           </>
                         )}
                       </div>
@@ -589,7 +721,7 @@ export default function StudentView() {
 
               {/* Footer Navigation */}
               {!isTeacherPaced && (
-                <div className="bg-slate-50 border-t border-slate-200 px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="bg-slate-950/50 border-t border-indigo-500/20 px-6 py-4 flex flex-wrap items-center justify-between gap-3">
                   {activity.settings?.deliveryMethod === 'OPEN_NAVIGATION' ? (
                     <div className="flex items-center gap-1.5 flex-wrap">
                       {questions.map((q, idx) => (
@@ -599,16 +731,15 @@ export default function StudentView() {
                             setCurrentIdx(idx);
                             setShortInput('');
                           }}
-                          className={`w-8 h-8 rounded-lg text-xs font-bold transition cursor-pointer ${
+                          className={`w-3.5 h-3.5 rounded-full transition cursor-pointer ${
                             idx === activeIdx
-                              ? 'bg-[#007A87] text-white'
+                              ? 'bg-cyan-400 scale-125'
                               : myAnswers[q.id]
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-white border border-slate-200 text-slate-500'
+                              ? 'bg-emerald-400/70'
+                              : 'bg-slate-700 hover:bg-slate-500'
                           }`}
-                        >
-                          {idx + 1}
-                        </button>
+                          title="ไปยังข้ออื่น"
+                        />
                       ))}
                     </div>
                   ) : (
@@ -622,7 +753,7 @@ export default function StudentView() {
                           setCurrentIdx(activeIdx - 1);
                           setShortInput('');
                         }}
-                        className="px-3.5 py-2 rounded-lg border border-slate-300 text-xs font-bold text-slate-600 hover:bg-slate-100 flex items-center gap-1 cursor-pointer"
+                        className="px-3.5 py-2 rounded-xl border border-indigo-400/30 text-xs font-bold text-slate-200 hover:bg-white/10 flex items-center gap-1 cursor-pointer"
                       >
                         <ChevronLeft className="w-4 h-4" /> Prev
                       </button>
@@ -631,6 +762,14 @@ export default function StudentView() {
                     {activeIdx < questions.length - 1 ? (
                       <button
                         onClick={() => {
+                          if (currentQ.type === 'SA' && shortInput.trim()) {
+                            submitAnswer(
+                              currentQ.id,
+                              shortInput.trim(),
+                              shortInput.trim(),
+                              shortInput.trim()
+                            );
+                          }
                           const d = draftChoices[currentQ.id];
                           if (d && myAnswers[currentQ.id]?.value !== d.value) {
                             submitAnswer(currentQ.id, d.value, d.label, d.text);
@@ -638,22 +777,40 @@ export default function StudentView() {
                           setCurrentIdx(activeIdx + 1);
                           setShortInput('');
                         }}
-                        disabled={isInstant && !myAnswers[currentQ.id] && !draftChoices[currentQ.id]}
-                        className="px-5 py-2 rounded-lg bg-[#007A87] hover:bg-[#005F6B] text-white text-sm font-bold flex items-center gap-1 disabled:opacity-40 cursor-pointer"
+                        disabled={
+                          isInstant &&
+                          !myAnswers[currentQ.id] &&
+                          !draftChoices[currentQ.id] &&
+                          !(currentQ.type === 'SA' && shortInput.trim())
+                        }
+                        className="px-5 py-2.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-sm font-bold flex items-center gap-1 disabled:opacity-40 cursor-pointer transition shadow-sm shadow-cyan-500/20"
                       >
                         Next <ChevronRight className="w-4 h-4" />
                       </button>
                     ) : (
                       <button
                         onClick={() => {
+                          if (currentQ.type === 'SA' && shortInput.trim()) {
+                            submitAnswer(
+                              currentQ.id,
+                              shortInput.trim(),
+                              shortInput.trim(),
+                              shortInput.trim()
+                            );
+                          }
                           const d = draftChoices[currentQ.id];
                           if (d && myAnswers[currentQ.id]?.value !== d.value) {
                             submitAnswer(currentQ.id, d.value, d.label, d.text);
                           }
                           handleFinishQuiz();
                         }}
-                        disabled={isInstant && !myAnswers[currentQ.id] && !draftChoices[currentQ.id]}
-                        className="px-5 py-2 rounded-lg bg-[#F26522] hover:bg-[#D95416] text-white text-sm font-bold disabled:opacity-40 cursor-pointer"
+                        disabled={
+                          isInstant &&
+                          !myAnswers[currentQ.id] &&
+                          !draftChoices[currentQ.id] &&
+                          !(currentQ.type === 'SA' && shortInput.trim())
+                        }
+                        className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm font-bold disabled:opacity-40 cursor-pointer transition shadow-sm shadow-amber-500/20"
                       >
                         Finish Quiz
                       </button>

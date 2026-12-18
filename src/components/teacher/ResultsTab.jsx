@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Eye,
   EyeOff,
@@ -15,8 +15,13 @@ import {
   QrCode,
   Trash2,
   FileSpreadsheet,
+  Clock,
+  UserX,
+  ShieldAlert,
+  TrendingUp,
 } from 'lucide-react';
 import { exportReportToExcel } from './ReportsTab';
+import { useToast } from '../ToastProvider';
 
 const ICON_EMOJI = {
   rocket: '🚀',
@@ -27,6 +32,30 @@ const ICON_EMOJI = {
   unicorn: '🦄',
 };
 
+function useCountdown(endsAt) {
+  const [remaining, setRemaining] = useState(null);
+  useEffect(() => {
+    if (!endsAt) {
+      setRemaining(null);
+      return;
+    }
+    const update = () => {
+      const diff = Math.max(0, Math.floor((new Date(endsAt).getTime() - Date.now()) / 1000));
+      setRemaining(diff);
+    };
+    update();
+    const id = setInterval(update, 1000);
+    return () => clearInterval(id);
+  }, [endsAt]);
+  return remaining;
+}
+
+function formatTime(sec) {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 export default function ResultsTab({
   roomState,
   onFinish,
@@ -36,7 +65,9 @@ export default function ResultsTab({
   onGoToLaunch,
   onOpenQr,
   onRemoveStudent,
+  onRemoveDisconnected,
 }) {
+  const showToast = useToast();
   const [showNames, setShowNames] = useState(true);
   const [showAnswers, setShowAnswers] = useState(true);
   const [scoreMode, setScoreMode] = useState('PERCENT'); // 'PERCENT' | 'COUNT'
@@ -45,20 +76,21 @@ export default function ResultsTab({
 
   const activity = roomState?.activity;
   const students = roomState?.students || [];
+  const remainingSec = useCountdown(activity?.endsAt);
 
   if (!activity) {
     return (
-      <div className="bg-white rounded-xl border border-slate-200 p-12 text-center shadow-sm">
-        <div className="w-16 h-16 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-4">
+      <div className="glass-card rounded-2xl p-12 text-center animate-fade-up">
+        <div className="w-16 h-16 rounded-2xl bg-indigo-500/15 border border-indigo-400/25 text-cyan-300 flex items-center justify-center mx-auto mb-4">
           <Table className="w-8 h-8" />
         </div>
-        <h3 className="text-xl font-bold text-[#2B3A42] mb-2">No Active Activity</h3>
-        <p className="text-sm text-slate-500 mb-6 max-w-md mx-auto">
-          Launch a Quiz, Space Race, Exit Ticket, or Quick Question to see live student responses appear here in real time.
+        <h3 className="text-xl font-bold text-white font-display mb-2">No Active Mission</h3>
+        <p className="text-sm text-slate-400 mb-6 max-w-md mx-auto">
+          Launch a Quiz, Space Race, Exit Ticket, or Quick Question to monitor live student responses in real time.
         </p>
         <button
           onClick={onGoToLaunch}
-          className="px-6 py-2.5 rounded-lg bg-[#F26522] hover:bg-[#D95416] text-white font-bold text-sm transition cursor-pointer"
+          className="px-6 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition cursor-pointer"
         >
           Go to Launch
         </button>
@@ -72,6 +104,17 @@ export default function ResultsTab({
   const isQuickTF = activity.type === 'QUICK_TF';
   const isQuickSA = activity.type === 'QUICK_SA';
   const isTeacherPaced = activity.settings?.deliveryMethod === 'TEACHER_PACED';
+
+  const disconnectedCount = students.filter((s) => !s.connected).length;
+  const cheatedStudents = students.filter((s) => (s.cheatCount || 0) > 0);
+  const avgScore =
+    students.length > 0
+      ? Math.round(students.reduce((sum, s) => sum + (s.percentage || 0), 0) / students.length)
+      : 0;
+  const avgProgress =
+    students.length > 0
+      ? Math.round(students.reduce((sum, s) => sum + (s.progress || 0), 0) / students.length)
+      : 0;
 
   // Compute class % per question
   const questionStats = questions.map((q) => {
@@ -91,28 +134,47 @@ export default function ResultsTab({
   const inspectedQuestion =
     inspectQuestionIdx !== null ? questions[inspectQuestionIdx] : null;
 
+  const handleExportExcel = async () => {
+    await exportReportToExcel({
+      title: activity.title,
+      roomCode: roomState.roomCode,
+      createdAt: activity.startedAt,
+      questions,
+      students,
+    });
+    showToast('ดาวน์โหลดไฟล์ Excel (.xlsx) แล้ว');
+  };
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 animate-fade-up">
       {/* Top Activity Bar */}
-      <div className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
+      <div className="glass-card rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-orange-50 text-[#F26522]">
-              <span className="w-2 h-2 rounded-full bg-[#F26522] animate-pulse" />
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/30 text-amber-300">
+              <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
               Live {activity.type.replace('_', ' ')}
             </span>
-            <span className="text-xs text-slate-400 font-medium flex items-center gap-1">
-              <Users className="w-3.5 h-3.5" /> {students.length} students
-            </span>
+            {remainingSec !== null && (
+              <span
+                className={`inline-flex items-center gap-1 text-xs font-mono font-bold px-2.5 py-0.5 rounded-full border ${
+                  remainingSec <= 60
+                    ? 'bg-rose-500/20 border-rose-400/40 text-rose-300 animate-pulse'
+                    : 'bg-cyan-500/15 border-cyan-400/30 text-cyan-200'
+                }`}
+              >
+                <Clock className="w-3.5 h-3.5" /> {formatTime(remainingSec)}
+              </span>
+            )}
           </div>
-          <h2 className="text-xl font-extrabold text-[#2B3A42] mt-1">{activity.title}</h2>
+          <h2 className="text-xl font-extrabold text-white mt-1.5 font-display">{activity.title}</h2>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           {onOpenQr && (
             <button
               onClick={onOpenQr}
-              className="px-3.5 py-2 rounded-lg bg-[#007A87] hover:bg-[#005F6B] text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+              className="px-3.5 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shadow-sm shadow-cyan-500/20"
               title="แสดง QR Code สำหรับการสอบรอบนี้"
             >
               <QrCode className="w-4 h-4" /> QR เข้าสอบ
@@ -120,16 +182,8 @@ export default function ResultsTab({
           )}
 
           <button
-            onClick={() =>
-              exportReportToExcel({
-                title: activity.title,
-                roomCode: roomState.roomCode,
-                createdAt: activity.startedAt,
-                questions,
-                students,
-              })
-            }
-            className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+            onClick={handleExportExcel}
+            className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
             title="ดาวน์โหลดผลสอบเป็นไฟล์ Excel (.xlsx)"
           >
             <FileSpreadsheet className="w-4 h-4" /> Excel
@@ -137,44 +191,101 @@ export default function ResultsTab({
 
           <button
             onClick={onSimulate}
-            className="px-3.5 py-2 rounded-lg bg-[#E6F4F5] hover:bg-[#d1ebed] text-[#007A87] text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
-            title="Add simulated students & responses to preview live results"
+            className="px-3.5 py-2 rounded-xl bg-indigo-500/20 border border-indigo-400/30 hover:bg-indigo-500/30 text-indigo-100 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+            title="จำลองนักเรียนเข้ามาตอบเพื่อทดสอบ"
           >
-            <Sparkles className="w-4 h-4" /> Simulate Students
+            <Sparkles className="w-4 h-4 text-cyan-300" /> Simulate
           </button>
 
           <button
             onClick={onFinish}
-            className="px-5 py-2 rounded-lg bg-[#F26522] hover:bg-[#D95416] text-white text-sm font-bold flex items-center gap-1.5 transition cursor-pointer"
+            className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm font-bold flex items-center gap-1.5 transition cursor-pointer"
           >
             <Flag className="w-4 h-4" /> Finish
           </button>
         </div>
       </div>
 
+      {/* Live Telemetry KPI Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="glass-card rounded-xl px-4 py-3 flex items-center gap-3">
+          <div className="w-9 h-9 rounded-lg bg-cyan-500/15 text-cyan-300 flex items-center justify-center shrink-0">
+            <Users className="w-4 h-4" />
+          </div>
+          <div>
+            <p className="text-[11px] uppercase tracking-wider text-slate-400 font-bold">Students</p>
+            <p className="text-lg font-extrabold text-white font-display">
+              {students.filter((s) => s.connected).length}
+              <span className="text-xs font-normal text-slate-400"> / {students.length}</span>
+            </p>
+          </div>
+        </div>
+
+        <div className="glass-card rounded-xl px-4 py-3 flex items-center gap-3">
+          <div className="w-9 h-9 rounded-lg bg-emerald-500/15 text-emerald-300 flex items-center justify-center shrink-0">
+            <TrendingUp className="w-4 h-4" />
+          </div>
+          <div>
+            <p className="text-[11px] uppercase tracking-wider text-slate-400 font-bold">Class Avg</p>
+            <p className="text-lg font-extrabold text-emerald-300 font-display">{avgScore}%</p>
+          </div>
+        </div>
+
+        <div className="glass-card rounded-xl px-4 py-3 flex items-center gap-3">
+          <div className="w-9 h-9 rounded-lg bg-indigo-500/20 text-indigo-300 flex items-center justify-center shrink-0">
+            <CheckCircle2 className="w-4 h-4" />
+          </div>
+          <div>
+            <p className="text-[11px] uppercase tracking-wider text-slate-400 font-bold">Progress</p>
+            <p className="text-lg font-extrabold text-indigo-200 font-display">{avgProgress}%</p>
+          </div>
+        </div>
+
+        <div className="glass-card rounded-xl px-4 py-3 flex items-center gap-3">
+          <div
+            className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+              cheatedStudents.length > 0
+                ? 'bg-rose-500/20 text-rose-400'
+                : 'bg-slate-800 text-slate-400'
+            }`}
+          >
+            <ShieldAlert className="w-4 h-4" />
+          </div>
+          <div>
+            <p className="text-[11px] uppercase tracking-wider text-slate-400 font-bold">Tab Alerts</p>
+            <p
+              className={`text-lg font-extrabold font-display ${
+                cheatedStudents.length > 0 ? 'text-rose-400' : 'text-slate-300'
+              }`}
+            >
+              {cheatedStudents.length}
+            </p>
+          </div>
+        </div>
+      </div>
+
       {/* Anti-Cheat Alert Banner */}
-      {students.some((s) => (s.cheatCount || 0) > 0) && (
-        <div className="bg-rose-50 border border-rose-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-rose-800 text-xs font-bold">
+      {cheatedStudents.length > 0 && (
+        <div className="bg-rose-950/70 border border-rose-500/40 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-rose-200 text-xs font-bold">
           <span>
-            ⚠️ แจ้งเตือนป้องกันการโกง: พบนักเรียนสลับแท็บ/ออกจากหน้าจอสอบ{' '}
-            {students.filter((s) => (s.cheatCount || 0) > 0).length} คน
+            ⚠️ แจ้งเตือนป้องกันการโกง: พบนักเรียนสลับแท็บ/ออกจากหน้าจอสอบ {cheatedStudents.length} คน
           </span>
-          <span className="font-normal text-rose-600">
-            ดูจำนวนครั้งได้ที่แถบสีแดงข้างชื่อนักเรียนในตาราง
+          <span className="font-normal text-rose-300/80">
+            เอาเมาส์ชี้ที่ป้าย ⚠️ ข้างชื่อเพื่อดูเวลาแต่ละครั้ง
           </span>
         </div>
       )}
 
       {/* Teacher Paced Controls */}
       {isTeacherPaced && (
-        <div className="bg-[#2B3A42] text-white rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="glass-card border-amber-400/30 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
           <div>
-            <p className="text-xs uppercase tracking-wider text-slate-300 font-bold">
+            <p className="text-xs uppercase tracking-wider text-amber-300 font-bold">
               Teacher Paced Mode
             </p>
-            <p className="text-sm font-semibold">
+            <p className="text-sm font-semibold text-white mt-0.5">
               Question {(activity.currentTeacherQuestionIndex || 0) + 1} of {questions.length}:{' '}
-              <span className="text-slate-200 font-normal">
+              <span className="text-slate-300 font-normal">
                 {questions[activity.currentTeacherQuestionIndex || 0]?.question}
               </span>
             </p>
@@ -183,14 +294,14 @@ export default function ResultsTab({
             <button
               onClick={() => onSetQuestionIndex((activity.currentTeacherQuestionIndex || 0) - 1)}
               disabled={(activity.currentTeacherQuestionIndex || 0) <= 0}
-              className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 text-sm font-semibold flex items-center gap-1 cursor-pointer"
+              className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-30 text-sm font-semibold text-white flex items-center gap-1 cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4" /> Prev
             </button>
             <button
               onClick={() => onSetQuestionIndex((activity.currentTeacherQuestionIndex || 0) + 1)}
               disabled={(activity.currentTeacherQuestionIndex || 0) >= questions.length - 1}
-              className="px-3 py-1.5 rounded-lg bg-[#F26522] hover:bg-[#D95416] disabled:opacity-30 text-sm font-bold flex items-center gap-1 cursor-pointer"
+              className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-30 text-slate-950 text-sm font-bold flex items-center gap-1 cursor-pointer"
             >
               Next <ChevronRight className="w-4 h-4" />
             </button>
@@ -200,17 +311,17 @@ export default function ResultsTab({
 
       {/* ==================== QUICK QUESTION: MC / TF ==================== */}
       {(isQuickMC || isQuickTF) && (
-        <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm space-y-5">
+        <div className="glass-card rounded-2xl p-6 space-y-5">
           <div className="flex items-center justify-between">
-            <h3 className="text-lg font-bold text-[#2B3A42]">
+            <h3 className="text-lg font-bold text-white">
               {questions[0]?.question || 'Live Poll Results'}
             </h3>
-            <span className="text-xs font-bold text-slate-400 uppercase">
+            <span className="text-xs font-bold text-cyan-300 uppercase">
               {students.filter((s) => s.answers?.[questions[0]?.id]).length} / {students.length} answered
             </span>
           </div>
 
-          <div className="space-y-3">
+          <div className="space-y-3.5">
             {(questions[0]?.choices || []).map((choice) => {
               const totalAnswered = students.filter((s) => s.answers?.[questions[0].id]).length;
               const count = students.filter(
@@ -219,16 +330,16 @@ export default function ResultsTab({
               const pct = totalAnswered > 0 ? Math.round((count / totalAnswered) * 100) : 0;
 
               return (
-                <div key={choice.id} className="space-y-1">
+                <div key={choice.id} className="space-y-1.5">
                   <div className="flex justify-between text-sm font-semibold">
-                    <span className="text-[#2B3A42]">{choice.text}</span>
-                    <span className="text-[#007A87]">
+                    <span className="text-white">{choice.text}</span>
+                    <span className="text-cyan-300 font-mono">
                       {count} ({pct}%)
                     </span>
                   </div>
-                  <div className="h-8 bg-slate-100 rounded-lg overflow-hidden">
+                  <div className="h-9 bg-slate-900/80 border border-indigo-500/20 rounded-xl overflow-hidden">
                     <div
-                      className="h-full bg-[#007A87] transition-all duration-500 rounded-lg"
+                      className="h-full bg-gradient-to-r from-indigo-500 to-cyan-400 transition-all duration-500 rounded-xl"
                       style={{ width: `${pct}%` }}
                     />
                   </div>
@@ -241,20 +352,20 @@ export default function ResultsTab({
 
       {/* ==================== QUICK QUESTION: SHORT ANSWER ==================== */}
       {isQuickSA && (
-        <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm space-y-5">
+        <div className="glass-card rounded-2xl p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-lg font-bold text-[#2B3A42]">
+              <h3 className="text-lg font-bold text-white">
                 {questions[0]?.question || 'Short Answer Responses'}
               </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-slate-400 mt-0.5">
                 {students.filter((s) => s.answers?.[questions[0]?.id]).length} responses received
               </p>
             </div>
             {!activity.shortAnswerVote?.active && (
               <button
                 onClick={onStartVote}
-                className="px-4 py-2 rounded-lg bg-[#007A87] hover:bg-[#005F6B] text-white text-sm font-bold flex items-center gap-2 cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-sm font-bold flex items-center gap-2 cursor-pointer"
               >
                 <Vote className="w-4 h-4" /> Start Vote
               </button>
@@ -263,7 +374,7 @@ export default function ResultsTab({
 
           {activity.shortAnswerVote?.active ? (
             <div className="space-y-3">
-              <p className="text-xs font-bold uppercase tracking-wider text-[#F26522]">
+              <p className="text-xs font-bold uppercase tracking-wider text-amber-300">
                 Live Class Voting Active
               </p>
               {activity.shortAnswerVote.options.map((opt, idx) => {
@@ -271,16 +382,16 @@ export default function ResultsTab({
                 const count = votes.filter((v) => v === idx).length;
                 const pct = votes.length > 0 ? Math.round((count / votes.length) * 100) : 0;
                 return (
-                  <div key={idx} className="p-3.5 rounded-lg border border-slate-200 bg-slate-50">
-                    <div className="flex justify-between text-sm font-semibold mb-1.5">
+                  <div key={idx} className="p-3.5 rounded-xl border border-indigo-500/25 bg-slate-900/60">
+                    <div className="flex justify-between text-sm font-semibold mb-1.5 text-white">
                       <span>{opt}</span>
-                      <span className="text-[#007A87]">
+                      <span className="text-cyan-300 font-mono">
                         {count} votes ({pct}%)
                       </span>
                     </div>
-                    <div className="h-3 bg-slate-200 rounded-full overflow-hidden">
+                    <div className="h-3 bg-slate-800 rounded-full overflow-hidden">
                       <div
-                        className="h-full bg-[#F26522] transition-all duration-500"
+                        className="h-full bg-gradient-to-r from-amber-500 to-cyan-400 transition-all duration-500"
                         style={{ width: `${pct}%` }}
                       />
                     </div>
@@ -295,9 +406,9 @@ export default function ResultsTab({
                 .map((s) => (
                   <div
                     key={s.id}
-                    className="p-4 rounded-xl border border-slate-200 bg-slate-50/70"
+                    className="p-4 rounded-xl border border-indigo-500/25 bg-slate-900/60"
                   >
-                    <p className="text-sm font-medium text-[#2B3A42]">
+                    <p className="text-sm font-medium text-white">
                       &ldquo;{s.answers[questions[0].id].text}&rdquo;
                     </p>
                     {showNames && (
@@ -314,19 +425,19 @@ export default function ResultsTab({
       {isSpaceRace && (
         <div className="space-y-4">
           <div className="flex justify-end">
-            <div className="inline-flex rounded-lg bg-white border border-slate-200 p-1">
+            <div className="inline-flex rounded-xl glass-card p-1">
               <button
                 onClick={() => setSpaceRaceView('RACE')}
-                className={`px-3 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
-                  spaceRaceView === 'RACE' ? 'bg-[#007A87] text-white' : 'text-slate-600'
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+                  spaceRaceView === 'RACE' ? 'bg-cyan-400 text-slate-950' : 'text-slate-300'
                 }`}
               >
                 <Rocket className="w-3.5 h-3.5" /> Race View
               </button>
               <button
                 onClick={() => setSpaceRaceView('TABLE')}
-                className={`px-3 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
-                  spaceRaceView === 'TABLE' ? 'bg-[#007A87] text-white' : 'text-slate-600'
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+                  spaceRaceView === 'TABLE' ? 'bg-cyan-400 text-slate-950' : 'text-slate-300'
                 }`}
               >
                 <Table className="w-3.5 h-3.5" /> Results Table
@@ -335,14 +446,14 @@ export default function ResultsTab({
           </div>
 
           {spaceRaceView === 'RACE' && (
-            <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm space-y-4">
+            <div className="glass-card rounded-2xl p-6 space-y-4">
               {(activity.spaceRace?.teams || []).map((team) => {
                 const emoji = ICON_EMOJI[activity.spaceRace?.icon] || '🚀';
                 return (
                   <div key={team.id} className="flex items-center gap-4">
                     <div className="w-24 shrink-0">
                       <span
-                        className="inline-block w-full text-center py-1.5 px-2 rounded-lg text-xs font-bold text-white"
+                        className="inline-block w-full text-center py-1.5 px-2 rounded-xl text-xs font-bold text-white shadow-sm"
                         style={{ backgroundColor: team.color }}
                       >
                         {team.name}
@@ -352,29 +463,29 @@ export default function ResultsTab({
                       </p>
                     </div>
 
-                    <div
-                      className="flex-1 h-12 rounded-xl relative overflow-hidden border border-slate-200 flex items-center px-3"
-                      style={{ backgroundColor: team.bg }}
-                    >
-                      {/* Track dashed line */}
-                      <div className="absolute inset-x-4 top-1/2 border-t-2 border-dashed border-slate-300/70" />
-                      {/* Progress Fill */}
+                    <div className="flex-1 h-14 rounded-xl relative overflow-hidden bg-slate-950/80 border border-indigo-500/25 flex items-center px-3">
+                      {/* Track dashed orbit line */}
+                      <div className="absolute inset-x-4 top-1/2 border-t border-dashed border-indigo-400/25" />
+                      {/* Thruster Glow Progress Fill */}
                       <div
-                        className="absolute left-0 top-0 bottom-0 opacity-20 transition-all duration-700"
-                        style={{ width: `${team.progress}%`, backgroundColor: team.color }}
-                      />
-                      {/* Moving Icon */}
-                      <div
-                        className="relative z-10 text-2xl transition-all duration-700 animate-rocket-bob"
+                        className="absolute left-0 top-0 bottom-0 opacity-35 transition-all duration-700"
                         style={{
-                          marginLeft: `calc(${Math.min(team.progress, 92)}% )`,
+                          width: `${team.progress}%`,
+                          background: `linear-gradient(90deg, transparent, ${team.color})`,
+                        }}
+                      />
+                      {/* Moving Vessel */}
+                      <div
+                        className="relative z-10 text-2xl transition-all duration-700 animate-rocket-bob drop-shadow"
+                        style={{
+                          marginLeft: `calc(${Math.min(team.progress, 92)}%)`,
                         }}
                       >
                         {emoji}
                       </div>
                     </div>
 
-                    <div className="w-12 text-right font-extrabold text-sm text-[#2B3A42]">
+                    <div className="w-12 text-right font-extrabold text-sm text-cyan-300 font-mono">
                       {team.progress}%
                     </div>
                   </div>
@@ -389,14 +500,14 @@ export default function ResultsTab({
       {(!isQuickMC && !isQuickTF && !isQuickSA && (!isSpaceRace || spaceRaceView === 'TABLE')) && (
         <div className="space-y-3">
           {/* Toggles */}
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-xl border border-slate-200 px-4 py-3 shadow-sm">
-            <div className="flex flex-wrap items-center gap-4">
+          <div className="glass-card rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
               <button
                 onClick={() => setShowNames(!showNames)}
-                className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg border cursor-pointer transition ${
+                className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl border cursor-pointer transition ${
                   showNames
-                    ? 'bg-[#E6F4F5] border-[#007A87]/30 text-[#007A87]'
-                    : 'bg-slate-50 border-slate-200 text-slate-500'
+                    ? 'bg-cyan-500/15 border-cyan-400/40 text-cyan-200'
+                    : 'bg-slate-900/60 border-indigo-500/20 text-slate-400'
                 }`}
               >
                 {showNames ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
@@ -405,30 +516,42 @@ export default function ResultsTab({
 
               <button
                 onClick={() => setShowAnswers(!showAnswers)}
-                className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg border cursor-pointer transition ${
+                className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl border cursor-pointer transition ${
                   showAnswers
-                    ? 'bg-[#E6F4F5] border-[#007A87]/30 text-[#007A87]'
-                    : 'bg-slate-50 border-slate-200 text-slate-500'
+                    ? 'bg-cyan-500/15 border-cyan-400/40 text-cyan-200'
+                    : 'bg-slate-900/60 border-indigo-500/20 text-slate-400'
                 }`}
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 Show Answers
               </button>
+
+              {disconnectedCount > 0 && onRemoveDisconnected && (
+                <button
+                  onClick={() => {
+                    onRemoveDisconnected();
+                    showToast(`ลบนักเรียนที่หลุดแล้ว ${disconnectedCount} คน`, 'info');
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl border bg-rose-500/15 border-rose-400/35 text-rose-200 hover:bg-rose-500/25 cursor-pointer transition"
+                >
+                  <UserX className="w-3.5 h-3.5" /> ลบคนที่หลุด ({disconnectedCount})
+                </button>
+              )}
             </div>
 
-            <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-xs font-bold">
+            <div className="inline-flex rounded-xl bg-slate-950/70 border border-indigo-500/20 p-0.5 text-xs font-bold">
               <button
                 onClick={() => setScoreMode('PERCENT')}
-                className={`px-2.5 py-1 rounded-md cursor-pointer ${
-                  scoreMode === 'PERCENT' ? 'bg-white text-[#2B3A42] shadow-xs' : 'text-slate-500'
+                className={`px-3 py-1 rounded-lg cursor-pointer transition ${
+                  scoreMode === 'PERCENT' ? 'bg-cyan-400 text-slate-950' : 'text-slate-400'
                 }`}
               >
                 Score %
               </button>
               <button
                 onClick={() => setScoreMode('COUNT')}
-                className={`px-2.5 py-1 rounded-md cursor-pointer ${
-                  scoreMode === 'COUNT' ? 'bg-white text-[#2B3A42] shadow-xs' : 'text-slate-500'
+                className={`px-3 py-1 rounded-lg cursor-pointer transition ${
+                  scoreMode === 'COUNT' ? 'bg-cyan-400 text-slate-950' : 'text-slate-400'
                 }`}
               >
                 Score #
@@ -437,22 +560,22 @@ export default function ResultsTab({
           </div>
 
           {/* Matrix */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
+          <div className="glass-card rounded-2xl overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-500">
-                  <th className="px-4 py-3 min-w-[170px] sticky left-0 bg-slate-50 z-10">
+                <tr className="bg-slate-950/70 border-b border-indigo-500/20 text-xs font-bold uppercase tracking-wider text-slate-400">
+                  <th className="px-4 py-3 min-w-[200px] sticky left-0 bg-[#0B1128] z-10">
                     Name
                   </th>
-                  <th className="px-3 py-3 text-center min-w-[80px]">
+                  <th className="px-3 py-3 text-center min-w-[82px]">
                     {scoreMode === 'PERCENT' ? 'Score %' : 'Score #'}
                   </th>
                   {questions.map((q, idx) => (
                     <th key={q.id} className="px-2 py-2.5 text-center min-w-[72px]">
                       <button
                         onClick={() => setInspectQuestionIdx(idx)}
-                        className="w-full py-1 px-2 rounded hover:bg-[#E6F4F5] text-[#007A87] font-extrabold transition cursor-pointer"
-                        title="Click to inspect question breakdown"
+                        className="w-full py-1 px-2 rounded-lg hover:bg-cyan-500/15 text-cyan-300 font-extrabold transition cursor-pointer"
+                        title="คลิกเพื่อดูสถิติรายข้อ"
                       >
                         <div>#{idx + 1}</div>
                         <div className="text-[10px] font-semibold text-slate-400">
@@ -463,22 +586,22 @@ export default function ResultsTab({
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-indigo-500/15">
                 {students.map((s, sIdx) => (
-                  <tr key={s.id} className="hover:bg-slate-50/60">
-                    <td className="px-4 py-3 font-semibold text-[#2B3A42] sticky left-0 bg-white">
+                  <tr key={s.id} className="hover:bg-indigo-500/10 transition">
+                    <td className="px-4 py-3 font-semibold text-white sticky left-0 bg-[#0F1630]">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <span
                             className={`w-2 h-2 rounded-full shrink-0 ${
-                              s.connected ? 'bg-[#2ECC71]' : 'bg-slate-300'
+                              s.connected ? 'bg-emerald-400 shadow-xs shadow-emerald-400' : 'bg-slate-600'
                             }`}
                             title={s.connected ? 'ออนไลน์' : 'หลุดการเชื่อมต่อ'}
                           />
                           <span className="truncate">{showNames ? s.name : `Student ${sIdx + 1}`}</span>
                           {(s.cheatCount || 0) > 0 && (
                             <span
-                              className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-extrabold shrink-0"
+                              className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/35 text-rose-300 text-[10px] font-extrabold shrink-0"
                               title={(s.cheatEvents || [])
                                 .map(
                                   (ev) =>
@@ -492,34 +615,37 @@ export default function ResultsTab({
                         </div>
                         {onRemoveStudent && (
                           <button
-                            onClick={() => onRemoveStudent(s.id)}
+                            onClick={() => {
+                              onRemoveStudent(s.id);
+                              showToast(`ลบ ${s.name} ออกจากรอบสอบแล้ว`, 'info');
+                            }}
                             title="ลบนักเรียนคนนี้ออกจากรอบสอบ"
-                            className="p-1 rounded hover:bg-red-50 text-slate-300 hover:text-red-500 transition shrink-0 cursor-pointer"
+                            className="p-1 rounded-lg hover:bg-rose-500/20 text-slate-500 hover:text-rose-400 transition shrink-0 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         )}
                       </div>
                     </td>
-                    <td className="px-3 py-3 text-center font-bold text-[#007A87]">
+                    <td className="px-3 py-3 text-center font-bold text-cyan-300 font-mono">
                       {scoreMode === 'PERCENT'
                         ? `${s.percentage}%`
                         : `${s.score}/${s.gradableTotal}`}
                     </td>
                     {questions.map((q) => {
                       const ans = s.answers?.[q.id];
-                      let cellStyle = 'bg-slate-100 text-slate-400';
+                      let cellStyle = 'bg-slate-900/70 text-slate-600';
                       if (ans) {
                         if (ans.isCorrect === true)
-                          cellStyle = 'bg-[#2ECC71] text-white font-bold';
+                          cellStyle = 'bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 font-bold';
                         else if (ans.isCorrect === false)
-                          cellStyle = 'bg-[#E74C3C] text-white font-bold';
-                        else cellStyle = 'bg-[#3498DB]/15 text-sky-800 font-medium';
+                          cellStyle = 'bg-rose-500/25 border border-rose-400/40 text-rose-200 font-bold';
+                        else cellStyle = 'bg-sky-500/20 border border-sky-400/30 text-sky-200 font-medium';
                       }
                       return (
                         <td key={q.id} className="px-1.5 py-2 text-center">
                           <div
-                            className={`px-2 py-1.5 rounded-md text-xs truncate max-w-[90px] mx-auto ${cellStyle}`}
+                            className={`px-2 py-1.5 rounded-lg text-xs truncate max-w-[90px] mx-auto ${cellStyle}`}
                             title={ans?.text || ''}
                           >
                             {ans ? (showAnswers ? ans.label || ans.text : '✓') : '—'}
@@ -531,8 +657,10 @@ export default function ResultsTab({
                 ))}
                 {students.length === 0 && (
                   <tr>
-                    <td colSpan={questions.length + 2} className="px-5 py-10 text-center text-slate-400">
-                      Waiting for students to join room <span className="font-mono font-bold text-[#007A87]">{roomState.roomCode}</span>...
+                    <td colSpan={questions.length + 2} className="px-5 py-12 text-center text-slate-400">
+                      กำลังรอนักเรียนเข้าห้อง{' '}
+                      <span className="font-mono font-bold text-cyan-300">{roomState.roomCode}</span>...
+                      กดปุ่ม <strong className="text-white">QR เข้าสอบ</strong> เพื่อให้นักเรียนสแกนได้เลย
                     </td>
                   </tr>
                 )}
@@ -544,21 +672,21 @@ export default function ResultsTab({
 
       {/* Question Detail Modal */}
       {inspectedQuestion && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-xl max-w-lg w-full overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h3 className="text-lg font-bold text-[#2B3A42]">
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#0F1630] border border-indigo-400/30 rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden animate-fade-up">
+            <div className="px-6 py-4 border-b border-indigo-500/20 flex items-center justify-between">
+              <h3 className="text-lg font-bold text-white font-display">
                 Question #{inspectQuestionIdx + 1} Breakdown
               </h3>
               <button
                 onClick={() => setInspectQuestionIdx(null)}
-                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                className="text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
             <div className="p-6 space-y-4 max-h-[70vh] overflow-y-auto">
-              <p className="font-semibold text-[#2B3A42]">{inspectedQuestion.question}</p>
+              <p className="font-semibold text-white leading-relaxed">{inspectedQuestion.question}</p>
 
               {(inspectedQuestion.type === 'MC' || inspectedQuestion.type === 'TF') && (
                 <div className="space-y-2.5">
@@ -574,13 +702,13 @@ export default function ResultsTab({
                     return (
                       <div
                         key={c.id}
-                        className={`p-3 rounded-lg border ${
+                        className={`p-3 rounded-xl border ${
                           c.isCorrect
-                            ? 'border-[#2ECC71] bg-emerald-50/60'
-                            : 'border-slate-200 bg-slate-50/50'
+                            ? 'border-emerald-400/40 bg-emerald-500/15'
+                            : 'border-indigo-500/20 bg-slate-900/50'
                         }`}
                       >
-                        <div className="flex justify-between text-sm font-semibold mb-1">
+                        <div className="flex justify-between text-sm font-semibold mb-1.5 text-slate-100">
                           <span>
                             {inspectedQuestion.type === 'MC'
                               ? `${String.fromCharCode(65 + cIdx)}. `
@@ -588,13 +716,13 @@ export default function ResultsTab({
                             {c.text}
                             {c.isCorrect && ' ✓'}
                           </span>
-                          <span>
+                          <span className="font-mono text-cyan-300 shrink-0 ml-2">
                             {count} ({pct}%)
                           </span>
                         </div>
-                        <div className="h-2 bg-slate-200 rounded-full overflow-hidden">
+                        <div className="h-2 bg-slate-800 rounded-full overflow-hidden">
                           <div
-                            className={`h-full ${c.isCorrect ? 'bg-[#2ECC71]' : 'bg-slate-400'}`}
+                            className={`h-full ${c.isCorrect ? 'bg-emerald-400' : 'bg-indigo-400'}`}
                             style={{ width: `${pct}%` }}
                           />
                         </div>
@@ -611,10 +739,10 @@ export default function ResultsTab({
                     .map((s) => (
                       <div
                         key={s.id}
-                        className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-sm flex justify-between"
+                        className="p-3 rounded-xl bg-slate-900/70 border border-indigo-500/20 text-sm flex justify-between text-slate-200"
                       >
                         <span>{s.answers[inspectedQuestion.id].text}</span>
-                        {showNames && <span className="text-xs text-slate-400">{s.name}</span>}
+                        {showNames && <span className="text-xs text-slate-400 ml-3">{s.name}</span>}
                       </div>
                     ))}
                 </div>

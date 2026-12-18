@@ -30,6 +30,32 @@ const io = new Server(server, {
 app.use(cors());
 app.use(express.json({ limit: '5mb' }));
 
+// Security headers
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
+// Lightweight in-memory sliding-window rate limiter
+const rateBuckets = new Map();
+function createRateLimit(maxHits, windowMs) {
+  return (req, res, next) => {
+    const key = `${req.path}:${req.ip}`;
+    const now = Date.now();
+    const hits = (rateBuckets.get(key) || []).filter((t) => now - t < windowMs);
+    if (hits.length >= maxHits) {
+      return res.status(429).json({ error: 'Too many requests. Please try again in a moment.' });
+    }
+    hits.push(now);
+    rateBuckets.set(key, hits);
+    next();
+  };
+}
+const authRateLimit = createRateLimit(30, 60 * 1000);
+const joinRateLimit = createRateLimit(60, 60 * 1000);
+
 const TEAM_COLORS = [
   { id: 'team-1', name: 'Blue', color: '#3498DB', bg: '#EBF5FB' },
   { id: 'team-2', name: 'Magenta', color: '#E91E63', bg: '#FCE4EC' },
@@ -198,6 +224,8 @@ function sanitizeActivityForStudent(activity, student) {
     id: activity.id,
     type: activity.type,
     title: activity.title,
+    startedAt: activity.startedAt,
+    endsAt: activity.endsAt || null,
     settings: activity.settings,
     currentTeacherQuestionIndex: activity.currentTeacherQuestionIndex || 0,
     questions,
@@ -280,7 +308,7 @@ app.get('/api/network-info', (req, res) => {
   res.json({ lanUrls: getLanUrls(port) });
 });
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', authRateLimit, (req, res) => {
   const { email, password } = req.body || {};
   const db = readDb();
   const teacher = db.teachers.find(
@@ -299,7 +327,7 @@ app.post('/api/auth/login', (req, res) => {
   });
 });
 
-app.post('/api/auth/register', (req, res) => {
+app.post('/api/auth/register', authRateLimit, (req, res) => {
   const { name, email, password, roomCode } = req.body || {};
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanName = String(name || '').trim();
@@ -348,7 +376,7 @@ app.post('/api/auth/register', (req, res) => {
   });
 });
 
-app.get('/api/rooms/:code/status', (req, res) => {
+app.get('/api/rooms/:code/status', joinRateLimit, (req, res) => {
   const code = req.params.code.toUpperCase().trim();
   const db = readDb();
   const room = db.rooms.find((r) => r.code.toUpperCase() === code);
@@ -698,13 +726,18 @@ io.on('connection', (socket) => {
       stu.cheatEvents = [];
     });
 
+    const timeLimitMin = Number(activityConfig.settings?.timeLimitMinutes) || 0;
+    const nowMs = Date.now();
+    const endsAt = timeLimitMin > 0 ? new Date(nowMs + timeLimitMin * 60 * 1000).toISOString() : null;
+
     liveRoom.activity = {
       id: uuidv4(),
       sessionToken: uuidv4().slice(0, 8).toUpperCase(),
       type: activityConfig.type,
       title,
       quizId: activityConfig.quizId || null,
-      startedAt: new Date().toISOString(),
+      startedAt: new Date(nowMs).toISOString(),
+      endsAt,
       settings: activityConfig.settings || {
         deliveryMethod: 'INSTANT_FEEDBACK',
         requireNames: true,
@@ -812,6 +845,20 @@ io.on('connection', (socket) => {
     }
     delete liveRoom.students[studentId];
     broadcastRoomState(code);
+  });
+
+  socket.on('teacher:remove-disconnected', ({ roomCode }) => {
+    const code = roomCode?.toUpperCase();
+    const liveRoom = activeRooms.get(code);
+    if (!liveRoom) return;
+    let removed = 0;
+    for (const [id, stu] of Object.entries(liveRoom.students)) {
+      if (!stu.connected) {
+        delete liveRoom.students[id];
+        removed++;
+      }
+    }
+    if (removed > 0) broadcastRoomState(code);
   });
 
   socket.on('teacher:simulate-students', ({ roomCode, count = 6 }) => {
@@ -1042,9 +1089,18 @@ if (fs.existsSync(distPath)) {
 
 const PORT = process.env.PORT || 3001;
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Socrative server running on http://localhost:${PORT}`);
+  console.log(`GalileQuizz server running on http://localhost:${PORT}`);
   const lans = getLanUrls(PORT);
   if (lans.length > 0) {
     console.log(`Classroom LAN URLs: ${lans.join(', ')}`);
   }
 });
+
+function gracefulShutdown() {
+  try {
+    writeLiveState(activeRooms);
+  } catch {}
+  process.exit(0);
+}
+process.on('SIGINT', gracefulShutdown);
+process.on('SIGTERM', gracefulShutdown);

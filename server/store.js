@@ -283,6 +283,12 @@ function ensureDb() {
   }
 }
 
+function writeJsonAtomic(filePath, data) {
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf8');
+  fs.renameSync(tmpPath, filePath);
+}
+
 function readDb() {
   ensureDb();
   const raw = fs.readFileSync(DB_PATH, 'utf8');
@@ -291,7 +297,7 @@ function readDb() {
 
 function writeDb(data) {
   ensureDb();
-  fs.writeFileSync(DB_PATH, JSON.stringify(data, null, 2), 'utf8');
+  writeJsonAtomic(DB_PATH, data);
 }
 
 function generateSocCode() {
@@ -371,7 +377,7 @@ function writeLiveState(activeRoomsMap) {
       students: cleanStudents,
     };
   }
-  fs.writeFileSync(LIVE_STATE_PATH, JSON.stringify(obj, null, 2), 'utf8');
+  writeJsonAtomic(LIVE_STATE_PATH, obj);
 }
 
 module.exports = {

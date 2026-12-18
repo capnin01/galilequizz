@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
+import { useToast } from '../ToastProvider';
 
 function createEmptyQuestion(type = 'MC') {
   const id = 'q-' + Math.random().toString(36).slice(2, 9);
@@ -54,6 +55,7 @@ function createEmptyQuestion(type = 'MC') {
 }
 
 export default function QuizzesTab({ quizzes, onRefresh }) {
+  const showToast = useToast();
   const [search, setSearch] = useState('');
   const [editingQuiz, setEditingQuiz] = useState(null);
   const [importModal, setImportModal] = useState(false);
@@ -93,6 +95,9 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
       }
       await onRefresh();
       setEditingQuiz(null);
+      showToast('บันทึกชุดข้อสอบเรียบร้อยแล้ว');
+    } catch (err) {
+      showToast(err.message, 'error');
     } finally {
       setSaving(false);
     }
@@ -101,12 +106,14 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
   const handleCopy = async (id) => {
     await apiRequest(`/api/quizzes/${id}/copy`, { method: 'POST' });
     await onRefresh();
+    showToast('คัดลอกชุดข้อสอบแล้ว');
   };
 
   const handleDelete = async (id) => {
     if (!confirm('Delete this quiz?')) return;
     await apiRequest(`/api/quizzes/${id}`, { method: 'DELETE' });
     await onRefresh();
+    showToast('ลบชุดข้อสอบแล้ว', 'info');
   };
 
   const handleExport = (quiz) => {
@@ -114,9 +121,10 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${quiz.title.replace(/[^a-z0-9]/gi, '_')}.json`;
+    a.download = `${quiz.title.replace(/[\\/:*?"<>|]/g, '_')}.json`;
     a.click();
     URL.revokeObjectURL(url);
+    showToast('ดาวน์โหลดไฟล์ JSON แล้ว');
   };
 
   const handleImportSoc = async (e) => {
@@ -130,6 +138,7 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
       await onRefresh();
       setImportModal(false);
       setSocInput('');
+      showToast('นำเข้าชุดข้อสอบสำเร็จ');
     } catch (err) {
       setImportError(err.message);
     }
@@ -157,13 +166,13 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
     };
 
     return (
-      <div className="space-y-6">
+      <div className="space-y-6 animate-fade-up">
         {/* Editor Header */}
-        <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
+        <div className="glass-card rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3 flex-1 min-w-[240px]">
             <button
               onClick={() => setEditingQuiz(null)}
-              className="p-2 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+              className="p-2 rounded-xl hover:bg-white/10 text-slate-300 cursor-pointer"
               title="Back to Quizzes"
             >
               <ArrowLeft className="w-5 h-5" />
@@ -173,21 +182,21 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
               value={editingQuiz.title}
               onChange={(e) => setEditingQuiz({ ...editingQuiz, title: e.target.value })}
               placeholder="Quiz Title"
-              className="text-xl font-bold text-[#2B3A42] border-b border-transparent focus:border-[#007A87] focus:outline-none px-1 py-0.5 w-full"
+              className="text-xl font-bold text-white bg-transparent border-b border-indigo-500/30 focus:border-cyan-400 focus:outline-none px-1 py-1 w-full"
             />
           </div>
 
           <div className="flex items-center gap-3">
             <button
               onClick={() => setEditingQuiz(null)}
-              className="px-4 py-2 rounded-lg text-sm font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              className="px-4 py-2 rounded-xl text-sm font-semibold text-slate-300 hover:bg-white/10 cursor-pointer"
             >
               Cancel
             </button>
             <button
               onClick={handleSaveQuiz}
               disabled={saving}
-              className="px-5 py-2 rounded-lg bg-[#F26522] hover:bg-[#D95416] text-white text-sm font-bold flex items-center gap-2 transition cursor-pointer disabled:opacity-50"
+              className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm font-bold flex items-center gap-2 transition cursor-pointer disabled:opacity-50"
             >
               <Save className="w-4 h-4" />
               {saving ? 'Saving...' : 'Save and Exit'}
@@ -198,13 +207,13 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
         {/* Question Cards */}
         <div className="space-y-4">
           {editingQuiz.questions.map((q, qIdx) => (
-            <div key={q.id} className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
+            <div key={q.id} className="glass-card rounded-2xl p-6">
               <div className="flex items-center justify-between mb-4">
-                <div className="flex items-center gap-2">
-                  <span className="w-7 h-7 rounded-full bg-[#007A87] text-white text-xs font-bold flex items-center justify-center">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-7 h-7 rounded-lg bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 text-xs font-bold flex items-center justify-center">
                     {qIdx + 1}
                   </span>
-                  <span className="text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded bg-slate-100 text-slate-600">
+                  <span className="text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded-lg bg-indigo-500/20 text-indigo-200">
                     {q.type === 'MC'
                       ? 'Multiple Choice'
                       : q.type === 'TF'
@@ -217,20 +226,20 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
                   <button
                     onClick={() => moveQuestion(qIdx, -1)}
                     disabled={qIdx === 0}
-                    className="p-1.5 rounded hover:bg-slate-100 text-slate-400 hover:text-slate-700 disabled:opacity-30 cursor-pointer"
+                    className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white disabled:opacity-30 cursor-pointer"
                   >
                     <ChevronUp className="w-4 h-4" />
                   </button>
                   <button
                     onClick={() => moveQuestion(qIdx, 1)}
                     disabled={qIdx === editingQuiz.questions.length - 1}
-                    className="p-1.5 rounded hover:bg-slate-100 text-slate-400 hover:text-slate-700 disabled:opacity-30 cursor-pointer"
+                    className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white disabled:opacity-30 cursor-pointer"
                   >
                     <ChevronDown className="w-4 h-4" />
                   </button>
                   <button
                     onClick={() => removeQuestion(qIdx)}
-                    className="p-1.5 rounded hover:bg-red-50 text-slate-400 hover:text-red-600 cursor-pointer ml-1"
+                    className="p-1.5 rounded-lg hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 cursor-pointer ml-1"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -243,12 +252,12 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
                 value={q.question}
                 onChange={(e) => updateQuestion(qIdx, { question: e.target.value })}
                 placeholder="Enter your question here..."
-                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#007A87] mb-4"
+                className="w-full px-3.5 py-2.5 rounded-xl cosmic-input text-sm font-medium mb-4"
               />
 
               {/* Choices for MC / TF */}
               {(q.type === 'MC' || q.type === 'TF') && (
-                <div className="space-y-2 mb-4">
+                <div className="space-y-2.5 mb-4">
                   {(q.choices || []).map((choice, cIdx) => (
                     <div key={choice.id} className="flex items-center gap-2.5">
                       <button
@@ -263,8 +272,8 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
                         title="Mark as Correct Answer"
                         className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 transition cursor-pointer ${
                           choice.isCorrect
-                            ? 'bg-[#2ECC71] border-[#2ECC71] text-white'
-                            : 'bg-white border-slate-300 text-slate-300 hover:border-[#2ECC71]'
+                            ? 'bg-emerald-500 border-emerald-400 text-slate-950 shadow-sm shadow-emerald-500/40'
+                            : 'bg-slate-900 border-indigo-500/30 text-slate-500 hover:border-emerald-400'
                         }`}
                       >
                         <Check className="w-4 h-4" />
@@ -286,7 +295,7 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
                           updateQuestion(qIdx, { choices: nextChoices });
                         }}
                         placeholder={`Answer choice ${String.fromCharCode(65 + cIdx)}`}
-                        className="flex-1 px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#007A87] disabled:bg-slate-50"
+                        className="flex-1 px-3 py-2 rounded-xl cosmic-input text-sm disabled:opacity-60"
                       />
 
                       {q.type === 'MC' && q.choices.length > 2 && (
@@ -296,7 +305,7 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
                             const nextChoices = q.choices.filter((_, i) => i !== cIdx);
                             updateQuestion(qIdx, { choices: nextChoices });
                           }}
-                          className="p-1.5 text-slate-400 hover:text-red-500 cursor-pointer"
+                          className="p-1.5 text-slate-400 hover:text-rose-400 cursor-pointer"
                         >
                           <X className="w-4 h-4" />
                         </button>
@@ -315,7 +324,7 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
                           ],
                         })
                       }
-                      className="text-xs font-semibold text-[#007A87] hover:underline mt-1 cursor-pointer"
+                      className="text-xs font-semibold text-cyan-300 hover:underline mt-1 cursor-pointer"
                     >
                       + Add Answer Choice
                     </button>
@@ -340,8 +349,8 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
                           .filter(Boolean),
                       })
                     }
-                    placeholder="e.g. Paris, paris"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#007A87]"
+                    placeholder="e.g. 10000, 10,000 K"
+                    className="w-full px-3 py-2 rounded-xl cosmic-input text-sm"
                   />
                 </div>
               )}
@@ -349,14 +358,14 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
               {/* Explanation */}
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">
-                  Explanation (Optional)
+                  Explanation / Model Answer (Optional)
                 </label>
                 <input
                   type="text"
                   value={q.explanation || ''}
                   onChange={(e) => updateQuestion(qIdx, { explanation: e.target.value })}
                   placeholder="Shown to students in Instant Feedback mode..."
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-sm focus:outline-none focus:ring-2 focus:ring-[#007A87]"
+                  className="w-full px-3 py-2 rounded-xl cosmic-input text-sm"
                 />
               </div>
             </div>
@@ -364,7 +373,7 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
         </div>
 
         {/* Add Question Bar */}
-        <div className="bg-white rounded-xl border border-dashed border-slate-300 p-5 flex flex-wrap items-center justify-center gap-3">
+        <div className="glass-card rounded-2xl border-dashed border-indigo-400/40 p-5 flex flex-wrap items-center justify-center gap-3">
           <span className="text-xs font-bold uppercase tracking-wider text-slate-400 mr-2">
             Add Question:
           </span>
@@ -375,7 +384,7 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
                 questions: [...editingQuiz.questions, createEmptyQuestion('MC')],
               })
             }
-            className="px-4 py-2 rounded-lg bg-[#E6F4F5] hover:bg-[#d1ebed] text-[#007A87] text-sm font-bold cursor-pointer"
+            className="px-4 py-2 rounded-xl bg-cyan-500/15 border border-cyan-400/30 hover:bg-cyan-500/25 text-cyan-200 text-sm font-bold cursor-pointer"
           >
             + Multiple Choice
           </button>
@@ -386,7 +395,7 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
                 questions: [...editingQuiz.questions, createEmptyQuestion('TF')],
               })
             }
-            className="px-4 py-2 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 text-sm font-bold cursor-pointer"
+            className="px-4 py-2 rounded-xl bg-purple-500/15 border border-purple-400/30 hover:bg-purple-500/25 text-purple-200 text-sm font-bold cursor-pointer"
           >
             + True / False
           </button>
@@ -397,7 +406,7 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
                 questions: [...editingQuiz.questions, createEmptyQuestion('SA')],
               })
             }
-            className="px-4 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 text-sm font-bold cursor-pointer"
+            className="px-4 py-2 rounded-xl bg-amber-500/15 border border-amber-400/30 hover:bg-amber-500/25 text-amber-200 text-sm font-bold cursor-pointer"
           >
             + Short Answer
           </button>
@@ -408,7 +417,7 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
 
   // ==================== QUIZ LIBRARY ====================
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 animate-fade-up">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="relative flex-1 min-w-[240px] max-w-md">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -417,43 +426,43 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search quizzes or SOC code..."
-            className="w-full pl-10 pr-4 py-2.5 rounded-lg bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#007A87]"
+            className="w-full pl-10 pr-4 py-2.5 rounded-xl cosmic-input text-sm"
           />
         </div>
 
         <div className="flex items-center gap-2.5">
           <button
             onClick={() => setImportModal(true)}
-            className="px-4 py-2.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-sm font-semibold text-[#2B3A42] flex items-center gap-2 cursor-pointer"
+            className="px-4 py-2.5 rounded-xl glass-card hover:border-cyan-400/50 text-sm font-semibold text-slate-200 flex items-center gap-2 cursor-pointer transition"
           >
-            <Upload className="w-4 h-4 text-[#007A87]" /> Import Quiz
+            <Upload className="w-4 h-4 text-cyan-300" /> Import Quiz
           </button>
           <button
             onClick={handleCreateNew}
-            className="px-4 py-2.5 rounded-lg bg-[#F26522] hover:bg-[#D95416] text-white text-sm font-bold flex items-center gap-2 transition cursor-pointer"
+            className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm font-bold flex items-center gap-2 transition cursor-pointer"
           >
             <Plus className="w-4 h-4" /> Add Quiz
           </button>
         </div>
       </div>
 
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      <div className="glass-card rounded-2xl overflow-hidden">
         <table className="w-full text-left border-collapse">
           <thead>
-            <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-500">
+            <tr className="bg-slate-950/50 border-b border-indigo-500/20 text-xs font-bold uppercase tracking-wider text-slate-400">
               <th className="px-5 py-3.5">Quiz Name</th>
               <th className="px-5 py-3.5 hidden sm:table-cell">SOC Code</th>
               <th className="px-5 py-3.5 hidden md:table-cell">Questions</th>
               <th className="px-5 py-3.5 text-right">Actions</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100 text-sm">
+          <tbody className="divide-y divide-indigo-500/15 text-sm">
             {filtered.map((q) => (
-              <tr key={q.id} className="hover:bg-slate-50/70 transition">
+              <tr key={q.id} className="hover:bg-indigo-500/10 transition">
                 <td className="px-5 py-4">
                   <button
                     onClick={() => setEditingQuiz(JSON.parse(JSON.stringify(q)))}
-                    className="font-bold text-[#2B3A42] hover:text-[#007A87] text-left cursor-pointer"
+                    className="font-bold text-white hover:text-cyan-300 text-left cursor-pointer transition"
                   >
                     {q.title}
                   </button>
@@ -462,11 +471,18 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
                   </p>
                 </td>
                 <td className="px-5 py-4 hidden sm:table-cell">
-                  <span className="font-mono text-xs px-2 py-1 rounded bg-slate-100 text-slate-600 font-semibold">
+                  <button
+                    onClick={() => {
+                      navigator.clipboard?.writeText(q.socCode);
+                      showToast(`คัดลอกรหัส ${q.socCode} แล้ว`);
+                    }}
+                    title="Click to copy SOC Code"
+                    className="font-mono text-xs px-2.5 py-1 rounded-lg bg-indigo-500/20 border border-indigo-400/25 text-cyan-200 font-semibold hover:bg-indigo-500/30 cursor-pointer"
+                  >
                     {q.socCode}
-                  </span>
+                  </button>
                 </td>
-                <td className="px-5 py-4 text-slate-500 hidden md:table-cell">
+                <td className="px-5 py-4 text-slate-300 hidden md:table-cell">
                   {q.questions.length} questions
                 </td>
                 <td className="px-5 py-4 text-right">
@@ -474,28 +490,28 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
                     <button
                       onClick={() => setEditingQuiz(JSON.parse(JSON.stringify(q)))}
                       title="Edit"
-                      className="p-2 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-[#007A87] cursor-pointer"
+                      className="p-2 rounded-lg hover:bg-white/10 text-slate-300 hover:text-cyan-300 cursor-pointer"
                     >
                       <Edit3 className="w-4 h-4" />
                     </button>
                     <button
                       onClick={() => handleCopy(q.id)}
                       title="Duplicate"
-                      className="p-2 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-[#007A87] cursor-pointer"
+                      className="p-2 rounded-lg hover:bg-white/10 text-slate-300 hover:text-cyan-300 cursor-pointer"
                     >
                       <Copy className="w-4 h-4" />
                     </button>
                     <button
                       onClick={() => handleExport(q)}
                       title="Download JSON"
-                      className="p-2 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-[#007A87] cursor-pointer"
+                      className="p-2 rounded-lg hover:bg-white/10 text-slate-300 hover:text-cyan-300 cursor-pointer"
                     >
                       <Download className="w-4 h-4" />
                     </button>
                     <button
                       onClick={() => handleDelete(q.id)}
                       title="Delete"
-                      className="p-2 rounded-lg hover:bg-red-50 text-slate-400 hover:text-red-600 cursor-pointer"
+                      className="p-2 rounded-lg hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -516,50 +532,52 @@ export default function QuizzesTab({ quizzes, onRefresh }) {
 
       {/* Import Modal */}
       {importModal && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
           <form
             onSubmit={handleImportSoc}
-            className="bg-white rounded-xl shadow-xl max-w-md w-full overflow-hidden"
+            className="bg-[#0F1630] border border-indigo-400/30 rounded-2xl shadow-2xl max-w-md w-full overflow-hidden animate-fade-up"
           >
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h3 className="text-lg font-bold text-[#2B3A42]">Import Quiz</h3>
+            <div className="px-6 py-4 border-b border-indigo-500/20 flex items-center justify-between">
+              <h3 className="text-lg font-bold text-white font-display">Import Quiz</h3>
               <button
                 type="button"
                 onClick={() => setImportModal(false)}
-                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                className="text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
             <div className="p-6 space-y-4">
               {importError && (
-                <div className="p-3 rounded-lg bg-red-50 text-red-700 text-sm">{importError}</div>
+                <div className="p-3 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-200 text-sm">
+                  {importError}
+                </div>
               )}
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">
-                  Socrative SOC Number
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                  GalileQuizz SOC Number
                 </label>
                 <input
                   type="text"
                   value={socInput}
                   onChange={(e) => setSocInput(e.target.value)}
-                  placeholder="e.g. SOC-104821"
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm font-mono uppercase focus:outline-none focus:ring-2 focus:ring-[#007A87]"
+                  placeholder="e.g. SOC-406854"
+                  className="w-full px-3.5 py-2.5 rounded-xl cosmic-input text-sm font-mono uppercase"
                   required
                 />
               </div>
             </div>
-            <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-3">
+            <div className="px-6 py-4 bg-slate-950/60 border-t border-indigo-500/20 flex justify-end gap-3">
               <button
                 type="button"
                 onClick={() => setImportModal(false)}
-                className="px-4 py-2 rounded-lg text-sm font-semibold text-slate-600 hover:bg-slate-200 cursor-pointer"
+                className="px-4 py-2 rounded-xl text-sm font-semibold text-slate-300 hover:bg-white/10 cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 rounded-lg bg-[#007A87] hover:bg-[#005F6B] text-white text-sm font-bold cursor-pointer"
+                className="px-5 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-sm font-bold cursor-pointer"
               >
                 Import Quiz
               </button>
