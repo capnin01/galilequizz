@@ -43,6 +43,7 @@ export default function StudentView() {
   const [votedIndex, setVotedIndex] = useState(null);
   const [cheatCount, setCheatCount] = useState(0);
   const [showCheatBanner, setShowCheatBanner] = useState(false);
+  const [draftChoices, setDraftChoices] = useState({});
 
   const studentId = getOrCreateStudentId();
 
@@ -56,6 +57,7 @@ export default function StudentView() {
         setVotedIndex(null);
         setCheatCount(0);
         setShowCheatBanner(false);
+        setDraftChoices({});
       }
     };
 
@@ -463,48 +465,89 @@ export default function StudentView() {
 
                 {/* MC / TF Choices */}
                 {(currentQ.type === 'MC' || currentQ.type === 'TF') && (
-                  <div className="space-y-3">
-                    {(currentQ.choices || []).map((choice, cIdx) => {
-                      const selected = myAnswers[currentQ.id]?.value === choice.id;
-                      const letter =
-                        currentQ.type === 'MC' ? String.fromCharCode(65 + cIdx) : choice.text;
-                      const isLocked = isInstant && Boolean(myAnswers[currentQ.id]);
+                  <div className="space-y-4">
+                    <div className="space-y-3">
+                      {(currentQ.choices || []).map((choice, cIdx) => {
+                        const draft = draftChoices[currentQ.id];
+                        const activeValue = draft ? draft.value : myAnswers[currentQ.id]?.value;
+                        const selected = activeValue === choice.id;
+                        const letter =
+                          currentQ.type === 'MC' ? String.fromCharCode(65 + cIdx) : choice.text;
+                        const isLocked = isInstant && Boolean(myAnswers[currentQ.id]);
 
-                      let btnStyle =
-                        'border-slate-200 hover:border-[#007A87] hover:bg-[#E6F4F5]/40';
-                      if (selected) {
-                        btnStyle = 'border-[#007A87] bg-[#E6F4F5] ring-1 ring-[#007A87]';
-                      }
-                      if (isLocked && choice.isCorrect === true) {
-                        btnStyle = 'border-[#2ECC71] bg-emerald-50 text-emerald-900';
-                      } else if (isLocked && selected && choice.isCorrect === false) {
-                        btnStyle = 'border-[#E74C3C] bg-red-50 text-red-900';
-                      }
+                        let btnStyle =
+                          'border-slate-200 hover:border-[#007A87] hover:bg-[#E6F4F5]/40';
+                        if (selected) {
+                          btnStyle = 'border-[#007A87] bg-[#E6F4F5] ring-1 ring-[#007A87]';
+                        }
+                        if (isLocked && choice.isCorrect === true) {
+                          btnStyle = 'border-[#2ECC71] bg-emerald-50 text-emerald-900';
+                        } else if (isLocked && selected && choice.isCorrect === false) {
+                          btnStyle = 'border-[#E74C3C] bg-red-50 text-red-900';
+                        }
 
-                      return (
-                        <button
-                          key={choice.id}
-                          disabled={isLocked}
-                          onClick={() => submitAnswer(currentQ.id, choice.id, letter, choice.text)}
-                          className={`w-full p-4 rounded-xl border text-left flex items-center gap-3.5 transition cursor-pointer disabled:cursor-default ${btnStyle}`}
-                        >
-                          {currentQ.type === 'MC' && (
-                            <span
-                              className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm font-bold shrink-0 ${
-                                selected
-                                  ? 'bg-[#007A87] text-white'
-                                  : 'bg-slate-100 text-slate-600'
-                              }`}
-                            >
-                              {letter}
+                        return (
+                          <button
+                            key={choice.id}
+                            type="button"
+                            disabled={isLocked}
+                            onClick={() =>
+                              setDraftChoices((prev) => ({
+                                ...prev,
+                                [currentQ.id]: {
+                                  value: choice.id,
+                                  label: letter,
+                                  text: choice.text,
+                                },
+                              }))
+                            }
+                            className={`w-full p-4 rounded-xl border text-left flex items-center gap-3.5 transition cursor-pointer disabled:cursor-default ${btnStyle}`}
+                          >
+                            {currentQ.type === 'MC' && (
+                              <span
+                                className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm font-bold shrink-0 ${
+                                  selected
+                                    ? 'bg-[#007A87] text-white'
+                                    : 'bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                {letter}
+                              </span>
+                            )}
+                            <span className="font-semibold text-sm sm:text-base flex-1">
+                              {choice.text}
                             </span>
-                          )}
-                          <span className="font-semibold text-sm sm:text-base flex-1">
-                            {choice.text}
-                          </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {!(isInstant && Boolean(myAnswers[currentQ.id])) && (
+                      <div className="flex items-center gap-3 pt-1">
+                        <button
+                          type="button"
+                          disabled={!draftChoices[currentQ.id]}
+                          onClick={() => {
+                            const d = draftChoices[currentQ.id];
+                            if (!d) return;
+                            submitAnswer(currentQ.id, d.value, d.label, d.text);
+                            setDraftChoices((prev) => {
+                              const next = { ...prev };
+                              delete next[currentQ.id];
+                              return next;
+                            });
+                          }}
+                          className="px-5 py-2.5 rounded-lg bg-[#007A87] hover:bg-[#005F6B] text-white text-sm font-bold inline-flex items-center gap-2 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          <Send className="w-4 h-4" /> ส่งคำตอบ
                         </button>
-                      );
-                    })}
+                        {myAnswers[currentQ.id] && !draftChoices[currentQ.id] && (
+                          <span className="text-xs font-semibold text-emerald-600">
+                            ✓ ส่งคำตอบแล้ว (เลือกใหม่เพื่อเปลี่ยนคำตอบได้)
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 
