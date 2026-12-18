@@ -42,6 +42,7 @@ export default function StudentView() {
   const [shortInput, setShortInput] = useState('');
   const [votedIndex, setVotedIndex] = useState(null);
   const [cheatCount, setCheatCount] = useState(0);
+  const [showCheatBanner, setShowCheatBanner] = useState(false);
 
   const studentId = getOrCreateStudentId();
 
@@ -54,6 +55,7 @@ export default function StudentView() {
         setShortInput('');
         setVotedIndex(null);
         setCheatCount(0);
+        setShowCheatBanner(false);
       }
     };
 
@@ -122,6 +124,7 @@ export default function StudentView() {
       isAway = true;
       lastReport = now;
       setCheatCount((c) => c + 1);
+      setShowCheatBanner(true);
       socket.emit('student:cheat-event', {
         roomCode: roomCode.trim().toUpperCase(),
         studentId,
@@ -153,6 +156,13 @@ export default function StudentView() {
       window.removeEventListener('focus', onFocus);
     };
   }, [joined, activity, studentState?.finished, roomCode, studentId]);
+
+  // Auto-hide cheat warning banner after 4 seconds
+  useEffect(() => {
+    if (!showCheatBanner) return;
+    const timer = setTimeout(() => setShowCheatBanner(false), 4000);
+    return () => clearTimeout(timer);
+  }, [showCheatBanner, cheatCount]);
 
   const handleJoinSubmit = async (e) => {
     e.preventDefault();
@@ -440,7 +450,7 @@ export default function StudentView() {
                 </span>
               </div>
 
-              {cheatCount > 0 && (
+              {showCheatBanner && (
                 <div className="bg-rose-50 border-b border-rose-200 px-6 py-2.5 text-rose-700 text-xs font-bold">
                   ⚠️ ตรวจพบการสลับหน้าต่าง/ออกจากหน้าจอสอบ ({cheatCount} ครั้ง) — ระบบได้แจ้งเตือนไปยังผู้สอนแล้ว กรุณาอยู่ในหน้าจอสอบตลอดเวลา
                 </div>
