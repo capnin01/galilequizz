@@ -491,7 +491,7 @@ export default function StudentView() {
                             key={choice.id}
                             type="button"
                             disabled={isLocked}
-                            onClick={() =>
+                            onClick={() => {
                               setDraftChoices((prev) => ({
                                 ...prev,
                                 [currentQ.id]: {
@@ -499,8 +499,11 @@ export default function StudentView() {
                                   label: letter,
                                   text: choice.text,
                                 },
-                              }))
-                            }
+                              }));
+                              if (!isInstant) {
+                                submitAnswer(currentQ.id, choice.id, letter, choice.text);
+                              }
+                            }}
                             className={`w-full p-4 rounded-xl border text-left flex items-center gap-3.5 transition cursor-pointer disabled:cursor-default ${btnStyle}`}
                           >
                             {currentQ.type === 'MC' && (
@@ -521,33 +524,6 @@ export default function StudentView() {
                         );
                       })}
                     </div>
-
-                    {!(isInstant && Boolean(myAnswers[currentQ.id])) && (
-                      <div className="flex items-center gap-3 pt-1">
-                        <button
-                          type="button"
-                          disabled={!draftChoices[currentQ.id]}
-                          onClick={() => {
-                            const d = draftChoices[currentQ.id];
-                            if (!d) return;
-                            submitAnswer(currentQ.id, d.value, d.label, d.text);
-                            setDraftChoices((prev) => {
-                              const next = { ...prev };
-                              delete next[currentQ.id];
-                              return next;
-                            });
-                          }}
-                          className="px-5 py-2.5 rounded-lg bg-[#007A87] hover:bg-[#005F6B] text-white text-sm font-bold inline-flex items-center gap-2 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                        >
-                          <Send className="w-4 h-4" /> ส่งคำตอบ
-                        </button>
-                        {myAnswers[currentQ.id] && !draftChoices[currentQ.id] && (
-                          <span className="text-xs font-semibold text-emerald-600">
-                            ✓ ส่งคำตอบแล้ว (เลือกใหม่เพื่อเปลี่ยนคำตอบได้)
-                          </span>
-                        )}
-                      </div>
-                    )}
                   </div>
                 )}
 
@@ -655,18 +631,28 @@ export default function StudentView() {
                     {activeIdx < questions.length - 1 ? (
                       <button
                         onClick={() => {
+                          const d = draftChoices[currentQ.id];
+                          if (d && myAnswers[currentQ.id]?.value !== d.value) {
+                            submitAnswer(currentQ.id, d.value, d.label, d.text);
+                          }
                           setCurrentIdx(activeIdx + 1);
                           setShortInput('');
                         }}
-                        disabled={isInstant && !myAnswers[currentQ.id]}
+                        disabled={isInstant && !myAnswers[currentQ.id] && !draftChoices[currentQ.id]}
                         className="px-5 py-2 rounded-lg bg-[#007A87] hover:bg-[#005F6B] text-white text-sm font-bold flex items-center gap-1 disabled:opacity-40 cursor-pointer"
                       >
                         Next <ChevronRight className="w-4 h-4" />
                       </button>
                     ) : (
                       <button
-                        onClick={handleFinishQuiz}
-                        disabled={isInstant && !myAnswers[currentQ.id]}
+                        onClick={() => {
+                          const d = draftChoices[currentQ.id];
+                          if (d && myAnswers[currentQ.id]?.value !== d.value) {
+                            submitAnswer(currentQ.id, d.value, d.label, d.text);
+                          }
+                          handleFinishQuiz();
+                        }}
+                        disabled={isInstant && !myAnswers[currentQ.id] && !draftChoices[currentQ.id]}
                         className="px-5 py-2 rounded-lg bg-[#F26522] hover:bg-[#D95416] text-white text-sm font-bold disabled:opacity-40 cursor-pointer"
                       >
                         Finish Quiz
