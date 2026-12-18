@@ -428,9 +428,6 @@ export default function StudentView() {
                 <span className="text-xs font-bold uppercase tracking-wider text-[#007A87]">
                   {activity.title}
                 </span>
-                <span className="text-[11px] font-semibold text-slate-400">
-                  🛡️ Anti-Cheat Active
-                </span>
               </div>
 
               {cheatCount > 0 && (
